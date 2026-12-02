@@ -1,27 +1,24 @@
 using UnityEngine;
 
-// Live floor: the player's best result persists in Cloud Save (anonymous
-// account, on this device while signed in). Gated by the Remote Config
-// kill switch "liveops_enabled", re-read at every run start (scene load).
+// Live floor: the player's record persists in Cloud Save (anonymous account,
+// on this device while signed in). Gated by the Remote Config kill switch
+// "liveops_enabled", re-read at every run start (scene load).
 public class LiveProgress : MonoBehaviour
 {
     [System.Serializable]
     public class Progress
     {
-        public int bestWave;
         public int runs;
         public int wins;
+        public float fastestWinSeconds; // 0 = no win yet
     }
 
     public static Progress Current = new Progress();
     public static bool LiveEnabled = true;
-    public static bool Loaded;
 
     async void Start()
     {
-        var loop = GameLoop.Instance;
-        loop.StateChanged += OnState;
-
+        GameLoop.Instance.StateChanged += OnState;
         LiveEnabled = await LiveOps.IsEnabledAsync();
         if (this == null) return;
         if (LiveEnabled)
@@ -30,7 +27,6 @@ public class LiveProgress : MonoBehaviour
             if (this == null) return;
             if (loaded != null) Current = loaded;
         }
-        Loaded = true;
     }
 
     void OnDestroy()
@@ -42,15 +38,27 @@ public class LiveProgress : MonoBehaviour
     {
         if (s != RunState.Won && s != RunState.Lost) return;
         var loop = GameLoop.Instance;
-        int survived = s == RunState.Won ? loop.wavesToWin : Mathf.Max(0, loop.Wave - 1);
         Current.runs++;
-        if (s == RunState.Won) Current.wins++;
-        bool newBest = survived > Current.bestWave;
-        Current.bestWave = Mathf.Max(Current.bestWave, survived);
-        Hud.Instance?.SetBest(Current.bestWave, newBest, saved: null);
-
+        bool record = false;
+        if (s == RunState.Won)
+        {
+            Current.wins++;
+            if (Current.fastestWinSeconds <= 0f || loop.RunTime < Current.fastestWinSeconds)
+            {
+                Current.fastestWinSeconds = loop.RunTime;
+                record = true;
+            }
+        }
+        Hud.Instance?.SetRecord(Summary(record, null));
         bool ok = LiveEnabled && await PlayerSave.SaveAsync(Current);
         if (this == null) return;
-        Hud.Instance?.SetBest(Current.bestWave, newBest, saved: ok);
+        Hud.Instance?.SetRecord(Summary(record, ok));
+    }
+
+    static string Summary(bool record, bool? saved)
+    {
+        string state = saved == null ? "wird gespeichert…" : (saved.Value ? "in der Cloud gespeichert" : "nur lokal (offline)");
+        string best = Current.fastestWinSeconds > 0f ? $"schnellster Sieg {Hud.FormatTime(Current.fastestWinSeconds)}" : "noch kein Sieg";
+        return (record ? "NEUER REKORD! " : "") + $"Siege: {Current.wins} von {Current.runs} · {best} · {state}";
     }
 }

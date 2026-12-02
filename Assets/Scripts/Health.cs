@@ -5,13 +5,15 @@ using UnityEngine;
 
 public enum Team { Ally, Enemy }
 
-// Hit points for anything that can be attacked: hero, minions, towers, the base.
+// Hit points for anything that can be attacked: hero, units, buildings, castles.
 public class Health : MonoBehaviour
 {
     public Team team;
     public float max = 100f;
     [Tooltip("Rough footprint radius, so melee range is measured to the edge, not the center.")]
     public float radius = 0.5f;
+    [Tooltip("Buildings and castles. Units prefer units, then march on structures.")]
+    public bool isStructure;
     [Tooltip("Optional transform that punches on hit (defaults to this one).")]
     public Transform punchTarget;
 
@@ -21,6 +23,7 @@ public class Health : MonoBehaviour
 
     public event Action<Health, float> Damaged;
     public event Action<Health> Died;
+    public event Action<Health> TeamChanged;
 
     public static readonly List<Health> All = new List<Health>();
 
@@ -43,7 +46,20 @@ public class Health : MonoBehaviour
     public void ResetHealth()
     {
         Current = max;
-        punchTarget.localScale = baseScale;
+        if (punchTarget) punchTarget.localScale = baseScale;
+    }
+
+    public void SetMax(float value)
+    {
+        max = value;
+        Current = value;
+    }
+
+    public void SetTeam(Team t)
+    {
+        if (team == t) return;
+        team = t;
+        TeamChanged?.Invoke(this);
     }
 
     public void TakeDamage(float amount)
@@ -51,7 +67,7 @@ public class Health : MonoBehaviour
         if (IsDead || amount <= 0f) return;
         Current = Mathf.Max(0f, Current - amount);
         Damaged?.Invoke(this, amount);
-        if (isActiveAndEnabled)
+        if (isActiveAndEnabled && punchTarget)
         {
             if (punch != null) StopCoroutine(punch);
             punch = StartCoroutine(Punch());
@@ -62,9 +78,10 @@ public class Health : MonoBehaviour
     IEnumerator Punch()
     {
         var target = punchTarget;
+        float k0 = isStructure ? 0.04f : 0.16f;
         yield return Ease.Tween(0.14f, t =>
         {
-            float k = 1f + 0.16f * Mathf.Sin(t * Mathf.PI);
+            float k = 1f + k0 * Mathf.Sin(t * Mathf.PI);
             if (target) target.localScale = baseScale * k;
         }, Ease.OutCubic, unscaled: false);
         punch = null;
@@ -77,13 +94,15 @@ public class Health : MonoBehaviour
         return Mathf.Max(0f, d.magnitude - radius);
     }
 
-    public static Health Nearest(Vector3 from, Team team, float range)
+    // Nearest living target of `team` within range. structures: null = any, true/false = only that kind.
+    public static Health Nearest(Vector3 from, Team team, float range, bool? structures = null, Health exclude = null)
     {
         Health best = null;
         float bestD = range;
         foreach (var h in All)
         {
-            if (h.team != team || h.IsDead) continue;
+            if (h.team != team || h.IsDead || h == exclude) continue;
+            if (structures.HasValue && h.isStructure != structures.Value) continue;
             float d = h.EdgeDistance(from);
             if (d <= bestD) { bestD = d; best = h; }
         }

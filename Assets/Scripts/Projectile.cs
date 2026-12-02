@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEngine.Pool;
 
-// A homing bolt fired by the hero and the towers. Pooled by Fx.
+// A homing bolt fired by the hero and the castle archers. Pooled by Fx.
 public class Projectile : MonoBehaviour
 {
     public float speed = 22f;
@@ -43,7 +43,7 @@ public class Projectile : MonoBehaviour
             {
                 target.TakeDamage(damage);
                 Fx.Instance?.Burst(transform.position, Palette.Gold, 4, 2f, 0.15f);
-                Sfx.Play("hit", 0.35f);
+                Sfx.PlayAt("hit", transform.position, 0.35f);
             }
             pool?.Release(this);
             return;

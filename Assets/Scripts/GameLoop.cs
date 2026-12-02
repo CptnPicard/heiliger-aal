@@ -1,54 +1,54 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.AI;
 using UnityEngine.SceneManagement;
 
 public enum RunState { Ready, Running, Paused, Won, Lost }
 
-// The one owner of run state. Shell, feel, audio and save hang off its events.
-// Goal: survive every wave. Pressure: minion waves that grow. Lose: base destroyed.
+[Serializable]
+public class BuildingDef
+{
+    public string name;       // "Hasenbau"
+    public string unitName;   // "Weiße Hasen"
+    public string blurb;      // one-line description for the build menu
+    public int cost = 80;
+    public float spawnInterval = 12f;
+    public int unitsPerSpawn = 1;
+    public Color iconColor = Palette.Gold;
+    public Building template;
+    public Unit unitTemplate;
+}
+
+// The one owner of run state. Shell, feel, audio, AI and save hang off its events.
+// Goal: destroy the enemy castle. Pressure: the red bot builds and sends troops.
 public class GameLoop : MonoBehaviour
 {
     public static GameLoop Instance { get; private set; }
 
-    [Header("Goal & pressure")]
-    public int wavesToWin = 8;
-    public float firstWaveDelay = 15f;
-    public float waveInterval = 24f;
-    public int baseMinionsPerWave = 3;
-    public float minionHealthGrowth = 0.15f;
-    public float spawnSpacing = 0.9f;
-
     [Header("Economy")]
-    public int startGold = 60;
-    public int towerCost = 50;
-    public float passiveGoldPerSecond = 1f;
-    public int killReward = 5;
+    public int startGold = 160;
+    public float passiveGoldPerSecond = 3f;
+    public int killReward = 4;
+    public int maxUnitsPerTeam = 30;
+
+    [Header("Buildings (one choice per plot)")]
+    public BuildingDef[] buildings;
 
     [Header("Scene references")]
-    public BaseCore playerBase;
-    public Transform enemySpawn;
-    public Minion minionTemplate;
+    public Castle playerCastle;
+    public Castle enemyCastle;
     public Hero hero;
 
     public RunState State { get; private set; } = RunState.Ready;
     public int Gold { get; private set; }
-    public int Wave { get; private set; }
-    public float NextWaveIn { get; private set; }
+    public float RunTime { get; private set; }
     public int Kills { get; private set; }
-    public int TowersBuilt { get; private set; }
-    public bool AllWavesSpawned => Wave >= wavesToWin && !spawning;
-    public IReadOnlyList<Minion> Minions => minions;
+    public int BuildingsBuilt { get; private set; }
 
     public event Action<RunState> StateChanged;
     public event Action<int> GoldChanged;
-    public event Action<int> WaveStarted;
 
-    readonly List<Minion> minions = new List<Minion>();
     float goldAccumulator;
-    bool spawning;
     RunState stateBeforePause;
 
     void Awake()
@@ -56,7 +56,6 @@ public class GameLoop : MonoBehaviour
         Instance = this;
         Time.timeScale = 1f; // a restart from pause must not inherit timeScale 0
         Gold = startGold;
-        NextWaveIn = firstWaveDelay;
     }
 
     void OnDestroy()
@@ -66,14 +65,15 @@ public class GameLoop : MonoBehaviour
 
     void Start()
     {
-        playerBase.Health.Died += _ => Lose();
+        playerCastle.Health.Died += _ => Lose();
+        enemyCastle.Health.Died += _ => Win();
         StateChanged?.Invoke(State);
     }
 
     void Update()
     {
         if (State != RunState.Running) return;
-
+        RunTime += Time.deltaTime;
         goldAccumulator += passiveGoldPerSecond * Time.deltaTime;
         if (goldAccumulator >= 1f)
         {
@@ -81,53 +81,30 @@ public class GameLoop : MonoBehaviour
             goldAccumulator -= whole;
             AddGold(whole);
         }
+    }
 
-        if (Wave < wavesToWin && !spawning)
+    public Castle CastleOf(Team t) => t == Team.Ally ? playerCastle : enemyCastle;
+    public static Team Opponent(Team t) => t == Team.Ally ? Team.Enemy : Team.Ally;
+
+    public int UnitCount(Team t)
+    {
+        int n = 0;
+        foreach (var u in Unit.All) if (u.Team == t && !u.Health.IsDead) n++;
+        return n;
+    }
+
+    public void OnUnitKilled(Unit u)
+    {
+        if (u.Team == Team.Enemy)
         {
-            NextWaveIn -= Time.deltaTime;
-            if (NextWaveIn <= 0f) StartCoroutine(SpawnWave());
+            Kills++;
+            AddGold(killReward);
+            Hud.Instance?.FloatText(u.transform.position + Vector3.up * 1.5f, "+" + killReward, Palette.Gold);
         }
-
-        minions.RemoveAll(m => m == null);
-        if (AllWavesSpawned && minions.Count == 0) Win();
-    }
-
-    IEnumerator SpawnWave()
-    {
-        spawning = true;
-        Wave++;
-        WaveStarted?.Invoke(Wave);
-        int count = baseMinionsPerWave + Wave;
-        float hpScale = 1f + minionHealthGrowth * (Wave - 1);
-        for (int i = 0; i < count; i++)
+        else
         {
-            while (State == RunState.Paused) yield return null;
-            if (State != RunState.Running) break;
-            SpawnMinion(hpScale, i);
-            yield return new WaitForSeconds(spawnSpacing);
+            EnemyAI.Instance?.AddGold(killReward);
         }
-        NextWaveIn = waveInterval;
-        spawning = false;
-    }
-
-    void SpawnMinion(float hpScale, int index)
-    {
-        Vector3 offset = new Vector3(0f, 0f, (index % 3 - 1) * 1.2f);
-        Vector3 pos = enemySpawn.position + offset;
-        if (NavMesh.SamplePosition(pos, out var hit, 3f, NavMesh.AllAreas)) pos = hit.position;
-        var m = Instantiate(minionTemplate, pos, Quaternion.LookRotation(Vector3.left));
-        m.gameObject.SetActive(true);
-        m.Init(hpScale);
-        minions.Add(m);
-        Fx.Instance?.Burst(pos + Vector3.up, Palette.Enemy, 8, 2.5f);
-    }
-
-    public void OnMinionKilled(Minion m)
-    {
-        minions.Remove(m);
-        Kills++;
-        AddGold(killReward);
-        Hud.Instance?.FloatText(m.transform.position + Vector3.up * 1.5f, "+" + killReward, Palette.Gold);
     }
 
     // ---- Economy ----
@@ -145,12 +122,14 @@ public class GameLoop : MonoBehaviour
         return true;
     }
 
-    public void OnTowerBuilt() => TowersBuilt++;
+    public void OnPlayerBuilt() => BuildingsBuilt++;
 
     // ---- Transitions ----
     public void StartRun()
     {
-        if (State == RunState.Ready) Set(RunState.Running);
+        if (State != RunState.Ready) return;
+        Set(RunState.Running);
+        Hud.Instance?.PlayOpeningDialog();
     }
 
     public void TogglePause()

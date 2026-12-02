@@ -114,7 +114,7 @@ public class Hero : MonoBehaviour
     {
         dead = true;
         Fx.Instance?.Burst(transform.position + Vector3.up, Palette.Ally, 24, 4f);
-        Sfx.Play("lose", 0.5f);
+        Sfx.PlayAt("pop", transform.position, 0.8f);
         Hud.Instance?.SetHeroDown(true, respawnSeconds);
         if (body) body.gameObject.SetActive(false);
         Agent.ResetPath();

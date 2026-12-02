@@ -3,8 +3,8 @@ using UnityEngine.AI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
-// Mouse and keyboard: right-click to walk, left-click a build pad to build a
-// tower, Esc to pause, any key to start, R to restart after a run.
+// Mouse and keyboard: right-click to walk, left-click one of your empty plots to
+// pick a building, Esc to close the menu or pause, any key to start, R to restart.
 public class InputRouter : MonoBehaviour
 {
     public Camera cam;
@@ -20,6 +20,7 @@ public class InputRouter : MonoBehaviour
         var kb = Keyboard.current;
         var mouse = Mouse.current;
         if (loop == null) return;
+        var hud = Hud.Instance;
 
         switch (loop.State)
         {
@@ -32,8 +33,14 @@ public class InputRouter : MonoBehaviour
                 }
                 break;
             case RunState.Running:
-                if (kb != null && kb.escapeKey.wasPressedThisFrame) { Sfx.Play("click", 0.6f, 0f); loop.TogglePause(); break; }
-                HandleMouse(mouse);
+                if (kb != null && kb.escapeKey.wasPressedThisFrame)
+                {
+                    Sfx.Play("click", 0.6f, 0f);
+                    if (hud != null && hud.BuildMenuOpen) hud.CloseBuildMenu();
+                    else loop.TogglePause();
+                    break;
+                }
+                HandleMouse(mouse, hud);
                 break;
             case RunState.Paused:
                 if (kb != null && kb.escapeKey.wasPressedThisFrame) { Sfx.Play("click", 0.6f, 0f); loop.TogglePause(); }
@@ -45,7 +52,7 @@ public class InputRouter : MonoBehaviour
         }
     }
 
-    void HandleMouse(Mouse mouse)
+    void HandleMouse(Mouse mouse, Hud hud)
     {
         if (mouse == null || cam == null) return;
         if (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()) return;
@@ -53,11 +60,14 @@ public class InputRouter : MonoBehaviour
         Ray ray = cam.ScreenPointToRay(mouse.position.ReadValue());
         if (!Physics.Raycast(ray, out var hit, 400f, clickMask, QueryTriggerInteraction.Ignore)) return;
 
-        var pad = hit.collider.GetComponentInParent<BuildPad>();
-        if (pad != null)
+        var plot = hit.collider.GetComponentInParent<Plot>();
+        bool ownEmptyPlot = plot != null && plot.team == Team.Ally && plot.CanBuild;
+        if (ownEmptyPlot) plot.Hover();
+
+        if (mouse.leftButton.wasPressedThisFrame)
         {
-            pad.Hover();
-            if (mouse.leftButton.wasPressedThisFrame) pad.TryBuild();
+            if (ownEmptyPlot) { Sfx.Play("click", 0.6f, 0f); hud?.OpenBuildMenu(plot); }
+            else hud?.CloseBuildMenu();
         }
 
         bool rightDown = mouse.rightButton.wasPressedThisFrame;
@@ -65,6 +75,7 @@ public class InputRouter : MonoBehaviour
         if (rightDown || (mouse.rightButton.isPressed && holdTimer <= 0f))
         {
             holdTimer = holdRepathInterval;
+            if (rightDown) hud?.CloseBuildMenu();
             if (NavMesh.SamplePosition(hit.point, out var nav, 2.5f, NavMesh.AllAreas))
             {
                 hero.MoveTo(nav.position);
