@@ -3,7 +3,7 @@ using UnityEngine.AI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 
-// Mouse and keyboard: right-click to walk, left-click one of your empty plots to
+// Mouse, touchpad and keyboard: click the ground (left or right) to walk, left-click one of your empty plots to
 // pick a building, Esc to close the menu or pause, any key to start, R to restart.
 public class InputRouter : MonoBehaviour
 {
@@ -13,6 +13,7 @@ public class InputRouter : MonoBehaviour
     public float holdRepathInterval = 0.12f;
 
     float holdTimer;
+    bool walkHeld;
 
     void Update()
     {
@@ -64,22 +65,41 @@ public class InputRouter : MonoBehaviour
         bool ownEmptyPlot = plot != null && plot.team == Team.Ally && plot.CanBuild;
         if (ownEmptyPlot) plot.Hover();
 
-        if (mouse.leftButton.wasPressedThisFrame)
+        // Touchpad friendly: a plain click (or tap) on the ground walks too; a
+        // two-finger tap or Ctrl+click counts as right-click. Holding keeps steering.
+        var kb = Keyboard.current;
+        bool ctrl = kb != null && (kb.ctrlKey.isPressed || kb.leftMetaKey.isPressed || kb.rightMetaKey.isPressed);
+        bool leftDown = mouse.leftButton.wasPressedThisFrame;
+        bool menuWasOpen = hud != null && hud.BuildMenuOpen;
+
+        if (leftDown && ownEmptyPlot && !ctrl)
         {
-            if (ownEmptyPlot) { Sfx.Play("click", 0.6f, 0f); hud?.OpenBuildMenu(plot); }
-            else hud?.CloseBuildMenu();
+            Sfx.Play("click", 0.6f, 0f);
+            hud?.OpenBuildMenu(plot);
+            walkHeld = false;
+            return;
         }
 
-        bool rightDown = mouse.rightButton.wasPressedThisFrame;
-        if (mouse.rightButton.isPressed) holdTimer -= Time.unscaledDeltaTime;
-        if (rightDown || (mouse.rightButton.isPressed && holdTimer <= 0f))
+        bool walkDown = mouse.rightButton.wasPressedThisFrame || leftDown;
+        if (walkDown)
+        {
+            hud?.CloseBuildMenu();
+            // a click that only closes the menu shouldn't send the hero off
+            walkHeld = !(leftDown && menuWasOpen && !ctrl);
+            if (!walkHeld) return;
+        }
+        bool held = mouse.rightButton.isPressed || mouse.leftButton.isPressed;
+        if (!held) walkHeld = false;
+        if (!walkHeld) return;
+
+        holdTimer -= Time.unscaledDeltaTime;
+        if (walkDown || holdTimer <= 0f)
         {
             holdTimer = holdRepathInterval;
-            if (rightDown) hud?.CloseBuildMenu();
             if (NavMesh.SamplePosition(hit.point, out var nav, 2.5f, NavMesh.AllAreas))
             {
                 hero.MoveTo(nav.position);
-                if (rightDown) Fx.Instance?.MarkClick(nav.position);
+                if (walkDown) Fx.Instance?.MarkClick(nav.position);
             }
         }
     }

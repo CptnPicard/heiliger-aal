@@ -113,7 +113,7 @@ public class Hud : MonoBehaviour
 
         var hintBack = Img(hudGroup.transform, "HintBack", new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(1280, 46), Palette.WithAlpha(Palette.Shadow, 0.6f));
         hintBack.raycastTarget = false;
-        hintText = Text(hudGroup.transform, "Hint", "RECHTSKLICK: LAUFEN   ·   LINKSKLICK AUF GOLDENEN BAUPLATZ: GEBÄUDE WÄHLEN   ·   ESC: PAUSE",
+        hintText = Text(hudGroup.transform, "Hint", "KLICK AUF DEN BODEN: LAUFEN   ·   KLICK AUF GOLDENEN BAUPLATZ: GEBÄUDE WÄHLEN   ·   ESC: PAUSE",
             20, Palette.WithAlpha(Palette.TextLight, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(1500, 36));
 
         dialogText = Text(hudGroup.transform, "Dialog", "", 34, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 130), new Vector2(1600, 60));
