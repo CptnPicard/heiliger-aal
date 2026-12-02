@@ -68,7 +68,8 @@ public static class BuildBaseline
         var camGo = new GameObject("Main Camera");
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>();
-        cam.clearFlags = CameraClearFlags.Skybox;
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = Color.Lerp(Palette.SkyCool, Palette.AllyLight, 0.3f);
         cam.fieldOfView = 40f;
         cam.farClipPlane = 250f;
         camGo.AddComponent<AudioListener>();
@@ -83,7 +84,7 @@ public static class BuildBaseline
         titleCam.Lens.FieldOfView = 40f;
         titleCam.Lens.FarClipPlane = 250f;
         titleCam.Priority = 20;
-        titleGo.transform.SetPositionAndRotation(new Vector3(0f, 34f, -40f), Quaternion.Euler(40f, 0f, 0f));
+        titleGo.transform.SetPositionAndRotation(new Vector3(-4f, 46f, -31f), Quaternion.Euler(55f, 0f, 0f));
 
         // ---- Environment ----
         BuildEnvironment();
