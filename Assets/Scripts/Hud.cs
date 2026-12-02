@@ -19,6 +19,8 @@ public class Hud : MonoBehaviour
     TMP_FontAsset font;
 
     CanvasGroup hudGroup, titleGroup, pauseGroup, endGroup, menuGroup;
+    Image grenadeCd, grenadeFrame;
+    TMP_Text grenadeCdText;
     TMP_Text goldText, troopsText, timeText, hintText, heroDownText, noticeText, dialogText;
     TMP_Text titlePrompt, endTitle, endSub, endStats, endRecord, menuGoldText;
     Image allyFill, enemyFill, heroFill, flash, fade, hitEdge;
@@ -31,6 +33,17 @@ public class Hud : MonoBehaviour
 
     class Floater { public TMP_Text text; public Image back, edge; public Vector3 world; public Transform follow; public float age, life; public bool rise; }
     readonly List<Floater> floaters = new List<Floater>();
+
+    class HpBar { public RectTransform rt; public Image fill, trail, frame; public Image[] ticks; public float trail01 = 1f; public int seen; }
+    readonly Dictionary<Health, HpBar> hpBars = new Dictionary<Health, HpBar>();
+    readonly Dictionary<Health, Vector2> barHeights = new Dictionary<Health, Vector2>(); // (height, measured at)
+    readonly Stack<HpBar> hpBarPool = new Stack<HpBar>();
+    readonly List<Health> hpBarGone = new List<Health>();
+    Transform barLayer;
+    readonly HashSet<Health> measuredStable = new HashSet<Health>();
+    int barFrame;
+    const float HpPerTick = 25f;
+    static readonly Color HeroGreen = Color.Lerp(Palette.Meadow, Palette.Hay, 0.25f) * 1.35f;
     readonly Stack<Floater> floaterPool = new Stack<Floater>();
 
     public bool BuildMenuOpen => menuGroup != null && menuGroup.alpha > 0.5f;
@@ -90,6 +103,11 @@ public class Hud : MonoBehaviour
 
         Color panel = Palette.WithAlpha(Palette.Shadow, 0.8f);
 
+        // ---- LoL-style health bars over enemies, below the speech bubbles ----
+        var barGroup = Group("HealthBars");
+        barGroup.blocksRaycasts = false;
+        barLayer = barGroup.transform;
+
         // ---- speech / floaters live under everything else ----
         var floatLayer = Group("Floaters");
         floatLayer.blocksRaycasts = false;
@@ -107,14 +125,37 @@ public class Hud : MonoBehaviour
         timeText = Text(mid, "Time", "", 22, Palette.WithAlpha(Palette.TextLight, 0.75f), TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 22), new Vector2(540, 30));
 
         var bars = Panel(hudGroup.transform, "Bars", new Vector2(1, 1), new Vector2(-30, -26), new Vector2(420, 150), panel);
-        allyFill = Bar(bars, "DEINE BURG", new Vector2(0, -32), Palette.Ally);
-        enemyFill = Bar(bars, "FEINDESBURG", new Vector2(0, -74), Palette.Enemy);
+        allyFill = Bar(bars, "ENGLÄNDER", new Vector2(0, -32), Palette.Ally);
+        enemyFill = Bar(bars, "FRANZOSEN", new Vector2(0, -74), Palette.Enemy);
         heroFill = Bar(bars, "HELD", new Vector2(0, -116), Palette.AllyLight);
 
         var hintBack = Img(hudGroup.transform, "HintBack", new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(1280, 46), Palette.WithAlpha(Palette.Shadow, 0.6f));
         hintBack.raycastTarget = false;
-        hintText = Text(hudGroup.transform, "Hint", "KLICK AUF DEN BODEN: LAUFEN   ·   KLICK AUF GOLDENEN BAUPLATZ: GEBÄUDE WÄHLEN   ·   ESC: PAUSE",
+        hintText = Text(hudGroup.transform, "Hint", "KLICK: LAUFEN   ·   KLICK AUF GEGNER: ANGREIFEN   ·   GOLDENER BAUPLATZ: BAUEN   ·   Q: GRANATE   ·   ESC: PAUSE",
             20, Palette.WithAlpha(Palette.TextLight, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(1500, 36));
+
+        // ---- Hero ability: Heilige Handgranate ----
+        var gb = Img(hudGroup.transform, "GrenadeButton", new Vector2(1, 0), new Vector2(-175, 140), new Vector2(290, 116), panel);
+        var gbtn = gb.gameObject.AddComponent<Button>();
+        gbtn.onClick.AddListener(() => { UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null); InputRouter.Instance?.BeginAim(); });
+        var nav = gbtn.navigation; nav.mode = Navigation.Mode.None; gbtn.navigation = nav;
+        grenadeFrame = Img(gb.transform, "Frame", new Vector2(0.5f, 1), new Vector2(0, -3), new Vector2(290, 6), Palette.Gold);
+        grenadeFrame.raycastTarget = false;
+        var orb = Img(gb.transform, "Orb", new Vector2(0, 0.5f), new Vector2(56, -6), new Vector2(46, 46), Palette.Gold);
+        orb.rectTransform.localEulerAngles = new Vector3(0, 0, 45);
+        orb.raycastTarget = false;
+        var crossV = Img(gb.transform, "CrossV", new Vector2(0, 0.5f), new Vector2(56, 30), new Vector2(7, 26), Palette.Gold);
+        var crossH = Img(gb.transform, "CrossH", new Vector2(0, 0.5f), new Vector2(56, 34), new Vector2(20, 7), Palette.Gold);
+        crossV.raycastTarget = crossH.raycastTarget = false;
+        Text(gb.transform, "Name", "HEILIGE\nHANDGRANATE", 20, Palette.TextLight, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(190, 10), new Vector2(180, 60));
+        Text(gb.transform, "Key", "Q, DANN KLICK", 14, Palette.WithAlpha(Palette.TextLight, 0.6f), TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(190, -36), new Vector2(180, 24));
+        grenadeCd = Img(gb.transform, "Cooldown", new Vector2(0, 0.5f), new Vector2(56, 0), new Vector2(96, 96), Palette.WithAlpha(Palette.Shadow, 0.78f));
+        grenadeCd.type = Image.Type.Filled;
+        grenadeCd.fillMethod = Image.FillMethod.Radial360;
+        grenadeCd.fillOrigin = (int)Image.Origin360.Top;
+        grenadeCd.fillClockwise = false;
+        grenadeCd.raycastTarget = false;
+        grenadeCdText = Text(gb.transform, "CdText", "", 40, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0, 0.5f), new Vector2(56, 0), new Vector2(110, 60));
 
         dialogText = Text(hudGroup.transform, "Dialog", "", 34, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 130), new Vector2(1600, 60));
         noticeText = Text(hudGroup.transform, "Notice", "", 26, Palette.Enemy, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1200, 40));
@@ -270,8 +311,8 @@ public class Hud : MonoBehaviour
     IEnumerator Opening()
     {
         yield return new WaitForSeconds(0.6f);
-        yield return Line("ROTE RITTER:  „Gebt uns den Heiligen Gral!“", Palette.Enemy, 2.4f);
-        yield return Line("DEINE WACHE:  „Die wollen unseren Heiligen Aal!“", Palette.Ally, 2.6f);
+        yield return Line("ENGLÄNDER:  „Gebt uns den Heiligen Gral!“", Palette.Ally, 2.4f);
+        yield return Line("FRANZOSEN:  „Die wollen unseren Heiligen Aal!“", Palette.Enemy, 2.6f);
     }
 
     IEnumerator Line(string text, Color color, float seconds)
@@ -301,7 +342,7 @@ public class Hud : MonoBehaviour
         goldShown = Mathf.MoveTowards(goldShown, loop.Gold, Mathf.Max(30f, Mathf.Abs(loop.Gold - goldShown) * 6f) * Time.unscaledDeltaTime);
         goldText.text = Mathf.RoundToInt(goldShown).ToString();
 
-        troopsText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Palette.Ally)}>DEINE TRUPPEN {loop.UnitCount(Team.Ally)}</color>   ·   <color=#{ColorUtility.ToHtmlStringRGB(Palette.Enemy)}>FEINDE {loop.UnitCount(Team.Enemy)}</color>";
+        troopsText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Palette.Ally)}>ENGLÄNDER {loop.UnitCount(Team.Ally)}</color>   ·   <color=#{ColorUtility.ToHtmlStringRGB(Palette.Enemy)}>FRANZOSEN {loop.UnitCount(Team.Enemy)}</color>";
         timeText.text = $"Zeit {FormatTime(loop.RunTime)}";
 
         float k = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
@@ -311,6 +352,17 @@ public class Hud : MonoBehaviour
         allyFill.fillAmount = allyShown;
         enemyFill.fillAmount = enemyShown;
         heroFill.fillAmount = heroShown;
+
+        if (loop.hero)
+        {
+            var h = loop.hero;
+            float cd = h.GrenadeCooldownLeft;
+            bool aiming = InputRouter.Instance != null && InputRouter.Instance.Aiming;
+            grenadeCd.fillAmount = h.IsDead ? 1f : h.Throwing ? 1f : cd / Mathf.Max(0.01f, h.grenadeCooldown);
+            grenadeCdText.text = h.Throwing || aiming ? "" : cd > 0f ? Mathf.CeilToInt(cd).ToString() : "";
+            float pulse = h.GrenadeReady ? 0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 5f) : 0.25f;
+            grenadeFrame.color = Palette.WithAlpha(Palette.Gold, aiming ? 1f : pulse);
+        }
 
         if (heroDownUntil > 0f)
         {
@@ -333,6 +385,7 @@ public class Hud : MonoBehaviour
         e.a = Mathf.MoveTowards(e.a, 0f, Time.unscaledDeltaTime * 0.8f);
         hitEdge.color = e;
 
+        UpdateHealthBars();
         UpdateFloaters();
     }
 
@@ -351,6 +404,9 @@ public class Hud : MonoBehaviour
 
     void AddFloater(Vector3 world, Transform follow, string text, Color color, float life, bool rise, bool bubble)
     {
+        if (bubble && follow != null)
+            foreach (var old in floaters)
+                if (old.follow == follow && old.back.enabled) old.age = Mathf.Max(old.age, old.life);
         var f = floaterPool.Count > 0 ? floaterPool.Pop() : NewFloater();
         f.world = world;
         f.follow = follow;
@@ -387,6 +443,108 @@ public class Hud : MonoBehaviour
         edge.raycastTarget = false;
         var text = Text(rt, "Text", "", 30, Palette.Gold, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(600, 50));
         return new Floater { text = text, back = back, edge = edge };
+    }
+
+    // One bar over everything alive that can be hit: units, buildings, towers,
+    // castles and the hero. English blue, French red, the hero green and larger
+    // (as in LoL). Dark frame, a pale trail that drains after a hit, a tick per
+    // 25 HP on units, and a gold frame on the hero's current target.
+    void UpdateHealthBars()
+    {
+        var loop = GameLoop.Instance;
+        var cam = worldCamera ? worldCamera : Camera.main;
+        var st = loop ? loop.State : RunState.Ready;
+        bool show = cam != null && (st == RunState.Running || st == RunState.Paused);
+        barLayer.gameObject.SetActive(show);
+        if (!show) return;
+        barFrame++;
+        var target = loop.hero ? loop.hero.AttackTarget : null;
+        var heroH = loop.hero ? loop.hero.Health : null;
+        foreach (var h in Health.All)
+        {
+            if (h.IsDead) continue;
+            bool isHero = h == heroH;
+            bool isCastle = h.isStructure && h.radius >= 4f;
+            if (!hpBars.TryGetValue(h, out var b)) { b = hpBarPool.Count > 0 ? hpBarPool.Pop() : NewHpBar(); hpBars[h] = b; b.trail01 = h.Fraction; SetupTicks(b, h); }
+            b.seen = barFrame;
+            Vector3 sp = cam.WorldToScreenPoint(h.transform.position + Vector3.up * BarHeight(h));
+            if (sp.z <= 0f) { b.rt.gameObject.SetActive(false); continue; }
+            b.rt.gameObject.SetActive(true);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(root, sp, null, out var local);
+            b.rt.anchoredPosition = local;
+            float w = isHero ? 104f : isCastle ? 170f : h.isStructure ? 120f : 70f;
+            b.rt.sizeDelta = new Vector2(w, isHero ? 15f : h.isStructure ? 13f : 11f);
+            float f = h.Fraction;
+            b.trail01 = f >= b.trail01 ? f : Mathf.MoveTowards(b.trail01, f, Time.deltaTime * 0.8f);
+            b.fill.fillAmount = f;
+            b.trail.fillAmount = b.trail01;
+            b.fill.color = isHero ? HeroGreen : Palette.TeamColor(h.team);
+            b.frame.color = h == target ? Palette.Gold : Palette.WithAlpha(Palette.Shadow, 0.9f);
+            for (int i = 0; i < b.ticks.Length; i++)
+                if (b.ticks[i].enabled)
+                    b.ticks[i].rectTransform.anchoredPosition = new Vector2(((i + 1) * HpPerTick / h.max - 0.5f) * (w - 4f), 0f);
+        }
+        hpBarGone.Clear();
+        foreach (var kv in hpBars) if (kv.Value.seen != barFrame || kv.Key == null) hpBarGone.Add(kv.Key);
+        foreach (var h in hpBarGone)
+        {
+            var b = hpBars[h];
+            b.rt.gameObject.SetActive(false);
+            hpBars.Remove(h);
+            barHeights.Remove(h);
+            measuredStable.Remove(h);
+            hpBarPool.Push(b);
+        }
+    }
+
+    float BarHeight(Health h)
+    {
+        // structures rise out of the ground when built: re-measure them every
+        // half second until two measurements agree
+        if (barHeights.TryGetValue(h, out var c) && (!h.isStructure || measuredStable.Contains(h) || Time.time - c.y < 0.5f)) return c.x;
+        float y;
+        float top = h.transform.position.y + 1.6f;
+        bool any = false;
+        foreach (var r in h.GetComponentsInChildren<Renderer>())
+        {
+            if (r is ParticleSystemRenderer || r is LineRenderer || r.name == "Hull") continue;
+            top = any ? Mathf.Max(top, r.bounds.max.y) : r.bounds.max.y;
+            any = true;
+        }
+        y = Mathf.Clamp(top - h.transform.position.y + 0.45f, 1.2f, 13f);
+        if (barHeights.TryGetValue(h, out var prev) && Mathf.Abs(prev.x - y) < 0.05f) measuredStable.Add(h);
+        barHeights[h] = new Vector2(y, Time.time);
+        return y;
+    }
+
+    HpBar NewHpBar()
+    {
+        var b = new HpBar();
+        b.frame = Img(barLayer, "HpBar", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(70, 11), Palette.Shadow);
+        b.frame.raycastTarget = false;
+        b.rt = b.frame.rectTransform;
+        var back = Img(b.rt, "Back", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Iron, 0.95f), stretch: true);
+        back.rectTransform.offsetMin = new Vector2(2, 2); back.rectTransform.offsetMax = new Vector2(-2, -2);
+        b.trail = Img(back.transform, "Trail", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Snow, 0.85f), stretch: true);
+        b.fill = Img(back.transform, "Fill", Vector2.zero, Vector2.zero, Vector2.zero, Palette.Enemy, stretch: true);
+        foreach (var im in new[] { back, b.trail, b.fill }) im.raycastTarget = false;
+        b.trail.type = b.fill.type = Image.Type.Filled;
+        b.trail.fillMethod = b.fill.fillMethod = Image.FillMethod.Horizontal;
+        b.ticks = new Image[8];
+        for (int i = 0; i < b.ticks.Length; i++)
+        {
+            var t = Img(back.transform, "Tick", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1.5f, 6f), Palette.WithAlpha(Palette.Shadow, 0.8f));
+            t.raycastTarget = false;
+            b.ticks[i] = t;
+        }
+        return b;
+    }
+
+    void SetupTicks(HpBar b, Health h)
+    {
+        int n = Mathf.Clamp(Mathf.CeilToInt(h.max / HpPerTick) - 1, 0, b.ticks.Length);
+        if (h.isStructure) n = 0;
+        for (int i = 0; i < b.ticks.Length; i++) b.ticks[i].enabled = i < n;
     }
 
     void UpdateFloaters()

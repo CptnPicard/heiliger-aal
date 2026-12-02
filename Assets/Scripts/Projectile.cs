@@ -9,13 +9,15 @@ public class Projectile : MonoBehaviour
 
     Health target;
     float damage;
+    bool byHero;
     IObjectPool<Projectile> pool;
     Vector3 lastTargetPos;
     float life;
     MaterialPropertyBlock mpb;
 
-    public void Launch(Vector3 from, Health t, float dmg, Color color, IObjectPool<Projectile> owner)
+    public void Launch(Vector3 from, Health t, float dmg, Color color, IObjectPool<Projectile> owner, bool fromHero = false)
     {
+        byHero = fromHero;
         transform.position = from;
         target = t;
         damage = dmg;
@@ -41,7 +43,7 @@ public class Projectile : MonoBehaviour
         {
             if (target && !target.IsDead)
             {
-                target.TakeDamage(damage);
+                target.TakeDamage(damage, byHero);
                 Fx.Instance?.Burst(transform.position, Palette.Gold, 4, 2f, 0.15f);
                 Sfx.PlayAt("hit", transform.position, 0.35f);
             }

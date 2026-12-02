@@ -200,10 +200,10 @@ public class Fx : MonoBehaviour
     }
 
     // ---------------------------------------------------------------- projectiles
-    public void Fire(Vector3 from, Health target, float damage, Color color)
+    public void Fire(Vector3 from, Health target, float damage, Color color, bool byHero = false)
     {
         var p = projectiles.Get();
-        p.Launch(from, target, damage, color, projectiles);
+        p.Launch(from, target, damage, color, projectiles, byHero);
     }
 
     public void Lob(Vector3 from, Vector3 to, float flight, float arc, LobKind kind, Action<Vector3> onLand)
@@ -215,7 +215,7 @@ public class Fx : MonoBehaviour
     static readonly List<Health> hits = new List<Health>();
 
     // Damages every living thing of `victims` within radius (structures by their edge).
-    public static void AreaDamage(Vector3 pos, float radius, Team victims, float damage, float structureMultiplier)
+    public static void AreaDamage(Vector3 pos, float radius, Team victims, float damage, float structureMultiplier, bool byHero = false, bool siege = false)
     {
         hits.Clear();
         foreach (var h in Health.All)
@@ -223,7 +223,7 @@ public class Fx : MonoBehaviour
         foreach (var h in hits)
         {
             float falloff = Mathf.Lerp(1f, 0.5f, h.EdgeDistance(pos) / Mathf.Max(0.01f, radius));
-            h.TakeDamage(damage * falloff * (h.isStructure ? structureMultiplier : 1f));
+            h.TakeDamage(damage * falloff * (h.isStructure ? structureMultiplier : 1f), byHero, siege);
         }
     }
 }

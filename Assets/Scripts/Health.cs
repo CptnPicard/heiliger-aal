@@ -14,6 +14,8 @@ public class Health : MonoBehaviour
     public float radius = 0.5f;
     [Tooltip("Buildings and castles. Units prefer units, then march on structures.")]
     public bool isStructure;
+    [Tooltip("Share of damage taken from anything but siege (catapults). Towers: ~0.08.")]
+    public float nonSiegeFactor = 1f;
     [Tooltip("Optional transform that punches on hit (defaults to this one).")]
     public Transform punchTarget;
 
@@ -62,10 +64,14 @@ public class Health : MonoBehaviour
         TeamChanged?.Invoke(this);
     }
 
-    public void TakeDamage(float amount)
+    // byHero: the player's hero dealt this hit. If it is the killing blow on an
+    // enemy, the player earns the bounty (gold only for last hits).
+    public void TakeDamage(float amount, bool byHero = false, bool siege = false)
     {
         if (IsDead || amount <= 0f) return;
+        if (!siege) amount *= nonSiegeFactor;
         Current = Mathf.Max(0f, Current - amount);
+        if (Current <= 0f && byHero && team == Team.Enemy) GameLoop.Instance?.OnHeroLastHit(this);
         Damaged?.Invoke(this, amount);
         if (isActiveAndEnabled && punchTarget)
         {

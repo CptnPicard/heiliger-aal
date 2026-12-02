@@ -69,12 +69,12 @@ public static class BuildGame
 
         var defs = new[]
         {
-            Def("Hasenbau", "Weiße Hasen", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 60, 8f, Palette.Snow, BuildingTemplate(templates, "Hasenbau", Hasenbau, 300f), rabbit, 2),
-            Def("Stall", "Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 80, 9f, Palette.Hay, BuildingTemplate(templates, "Stall", Stall, 340f), rider),
-            Def("Ritterhalle", "Schwarze Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 100, 12f, Palette.StoneCool, BuildingTemplate(templates, "Ritterhalle", Ritterhalle, 380f), knight),
-            Def("Kapelle", "Granatenmönche", "Zählen bis drei (ungefähr). Flächenschaden.", 120, 14f, Palette.Gold, BuildingTemplate(templates, "Kapelle", Kapelle, 340f), monk),
-            Def("Werkstatt", "Katapulte", "Wirft Felsbrocken auf Gebäude. Manchmal eine Kuh.", 130, 16f, Palette.Wood, BuildingTemplate(templates, "Werkstatt", Werkstatt, 340f), catapult),
-            Def("Sternenstall", "Propheten", "Predigt feindliche Truppen auf deine Seite.", 150, 18f, Palette.Flower2, BuildingTemplate(templates, "Sternenstall", Sternenstall, 300f), prophet),
+            Def("Hasenbau", "Weiße Hasen", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 60, 13f, Palette.Snow, BuildingTemplate(templates, "Hasenbau", Hasenbau, 300f), rabbit, 2),
+            Def("Stall", "Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 80, 14f, Palette.Hay, BuildingTemplate(templates, "Stall", Stall, 340f), rider),
+            Def("Ritterhalle", "Schwarze Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 100, 19f, Palette.StoneCool, BuildingTemplate(templates, "Ritterhalle", Ritterhalle, 380f), knight),
+            Def("Kapelle", "Granatenmönche", "Zählen bis drei (ungefähr). Flächenschaden.", 120, 22f, Palette.Gold, BuildingTemplate(templates, "Kapelle", Kapelle, 340f), monk),
+            Def("Werkstatt", "Katapulte", "Einzige echte Waffe gegen Türme. Manchmal fliegt eine Kuh.", 130, 24f, Palette.Wood, BuildingTemplate(templates, "Werkstatt", Werkstatt, 340f), catapult),
+            Def("Sternenstall", "Propheten", "Predigt feindliche Truppen auf deine Seite.", 150, 28f, Palette.Flower2, BuildingTemplate(templates, "Sternenstall", Sternenstall, 300f), prophet),
         };
 
         var plots = new GameObject("Plots").transform;
@@ -88,7 +88,14 @@ public static class BuildGame
                 enemyPlots.Add(BuildPlot(plots, Team.Enemy, new Vector3(x, 0f, z)));
             }
 
-        Crystals(gameplay);
+        // gold crystals removed: gold only for last hits
+        // two defence towers per side, flanking the path in front of each castle
+        foreach (var side in new[] { -1f, 1f })
+            foreach (var dz in new[] { 4.8f, -4.8f })
+            {
+                float tx = 19f * side;
+                BuildTower(gameplay, side < 0 ? Team.Ally : Team.Enemy, new Vector3(tx, 0f, LaneZ(tx) + dz));
+            }
         var hero = HeroRig(gameplay);
 
         // ---- gameplay camera ----
@@ -747,6 +754,77 @@ public static class BuildGame
         }
         castle.archerPosts = posts.ToArray();
         return castle;
+    }
+
+    // ==================================================================== towers
+    static Tower BuildTower(Transform parent, Team team, Vector3 pos)
+    {
+        bool isAlly = team == Team.Ally;
+        var roof = isAlly ? ally : enemy;
+        var st = isAlly ? stoneCool : stoneWarm;
+        var root = new GameObject(isAlly ? "EnglishTower" : "FrenchTower");
+        root.transform.SetParent(parent, false);
+        root.transform.position = pos;
+        root.transform.rotation = Quaternion.LookRotation(new Vector3(0, 0, -Mathf.Sign(pos.z - LaneZ(pos.x)))); // faces the path
+        var v = new GameObject("Visual").transform;
+        v.SetParent(root.transform, false);
+        var banners = new List<Transform>();
+
+        Prim(PrimitiveType.Cylinder, "Earth", v, new Vector3(0, 0.02f, 0), new Vector3(4.2f, 0.02f, 4.2f), Vector3.zero, laneEdge);
+        Prim(PrimitiveType.Cylinder, "Plinth", v, new Vector3(0, 0.45f, 0), new Vector3(3.3f, 0.45f, 3.3f), Vector3.zero, st);
+        Prim(PrimitiveType.Cylinder, "Shaft", v, new Vector3(0, 3.2f, 0), new Vector3(2.5f, 2.6f, 2.5f), Vector3.zero, st);
+        Prim(PrimitiveType.Cylinder, "Band", v, new Vector3(0, 2.2f, 0), new Vector3(2.62f, 0.12f, 2.62f), Vector3.zero, shadow);
+        Prim(PrimitiveType.Cylinder, "Gallery", v, new Vector3(0, 6.0f, 0), new Vector3(3.2f, 0.25f, 3.2f), Vector3.zero, st);
+        for (int i = 0; i < 10; i++)
+        {
+            float a = i * Mathf.PI * 2f / 10f;
+            Prim(PrimitiveType.Cube, "Merlon", v, new Vector3(Mathf.Cos(a) * 1.45f, 6.55f, Mathf.Sin(a) * 1.45f), new Vector3(0.5f, 0.7f, 0.35f), new Vector3(0, -a * Mathf.Rad2Deg + 90f, 0), st);
+        }
+        // arrow slits and door toward the path
+        foreach (var y in new[] { 3.0f, 4.6f })
+            Prim(PrimitiveType.Cube, "Slit", v, new Vector3(0, y, 1.24f), new Vector3(0.18f, 0.7f, 0.08f), Vector3.zero, shadow);
+        Prim(PrimitiveType.Cube, "Door", v, new Vector3(0, 1.4f, 1.22f), new Vector3(0.8f, 1.3f, 0.1f), Vector3.zero, wood);
+        Prim(PrimitiveType.Cube, "Banner", v, new Vector3(0.75f, 4.1f, 1.08f), new Vector3(0.6f, 1.4f, 0.05f), new Vector3(0, 30f, 0), roof);
+        Prim(PrimitiveType.Cube, "Banner", v, new Vector3(-0.75f, 4.1f, 1.08f), new Vector3(0.6f, 1.4f, 0.05f), new Vector3(0, -30f, 0), roof);
+        // crossbowman on top under a pointed roof on four posts
+        Prim(PrimitiveType.Capsule, "Guard", v, new Vector3(0, 6.75f, 0.3f), new Vector3(0.45f, 0.4f, 0.45f), Vector3.zero, roof);
+        Prim(PrimitiveType.Sphere, "GuardHead", v, new Vector3(0, 7.35f, 0.3f), Vector3.one * 0.34f, Vector3.zero, skin);
+        Prim(PrimitiveType.Cylinder, "GuardHelm", v, new Vector3(0, 7.5f, 0.3f), new Vector3(0.38f, 0.06f, 0.38f), Vector3.zero, steel);
+        Prim(PrimitiveType.Cube, "Crossbow", v, new Vector3(0, 7.0f, 0.75f), new Vector3(0.9f, 0.08f, 0.12f), Vector3.zero, wood);
+        Prim(PrimitiveType.Cube, "Stock", v, new Vector3(0, 7.0f, 0.6f), new Vector3(0.1f, 0.1f, 0.6f), Vector3.zero, wood);
+        foreach (var px in new[] { -1.05f, 1.05f })
+            foreach (var pz in new[] { -1.05f, 1.05f })
+                Prim(PrimitiveType.Cube, "Post", v, new Vector3(px, 7.4f, pz), new Vector3(0.14f, 1.6f, 0.14f), Vector3.zero, wood);
+        Mesh0(cone, "Roof", v, new Vector3(0, 8.15f, 0), new Vector3(3.4f, 2.6f, 3.4f), Vector3.zero, roof);
+        banners.Add(Pennant(v, new Vector3(0, 11.3f, 0), roof, 1.0f));
+        Outline(v.gameObject, 0.07f);
+        v.localScale = Vector3.one * 0.7f; // keep it below the camera's sightline over the path
+
+        var obstacle = root.AddComponent<NavMeshObstacle>();
+        obstacle.shape = NavMeshObstacleShape.Capsule;
+        obstacle.center = new Vector3(0, 1.5f, 0);
+        obstacle.radius = 1.7f;
+        obstacle.height = 3f;
+        obstacle.carving = true;
+        var h = root.AddComponent<Health>();
+        h.team = team;
+        h.max = 1400f;
+        h.radius = 1.7f;
+        h.isStructure = true;
+        h.nonSiegeFactor = 0.08f;
+        h.punchTarget = v;
+        var dv = root.AddComponent<DamageVisuals>();
+        dv.smoke = LoopFx(root.transform, "Smoke", new Vector3(0, 4.8f, 0), Smoke());
+        dv.fire = LoopFx(root.transform, "Fire", new Vector3(0, 4.2f, 0), Fire());
+        var fire = new GameObject("FirePoint").transform;
+        fire.SetParent(root.transform, false);
+        fire.localPosition = new Vector3(0, 4.9f, 0.65f);
+        var tower = root.AddComponent<Tower>();
+        tower.firePoint = fire;
+        tower.visual = v;
+        tower.banners = banners.ToArray();
+        SetLayer(root, UnitLayer);
+        return tower;
     }
 
     // golden eel emblem: the Holy Eel

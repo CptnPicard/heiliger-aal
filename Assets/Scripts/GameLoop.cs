@@ -27,7 +27,11 @@ public class GameLoop : MonoBehaviour
 
     [Header("Economy")]
     public int startGold = 160;
-    public float passiveGoldPerSecond = 3f;
+    public float passiveGoldPerSecond = 0f; // gold only for last hits
+    [Tooltip("Last-hit bounty: base + per max HP of the unit.")]
+    public float lastHitBase = 8f;
+    public float lastHitPerHp = 0.1f;
+    public int structureBounty = 40;
     public int killReward = 4;
     public int maxUnitsPerTeam = 30;
 
@@ -97,14 +101,22 @@ public class GameLoop : MonoBehaviour
     {
         if (u.Team == Team.Enemy)
         {
-            Kills++;
-            AddGold(killReward);
-            Hud.Instance?.FloatText(u.transform.position + Vector3.up * 1.5f, "+" + killReward, Palette.Gold);
+            Kills++; // the gold comes only from the hero's last hit (OnHeroLastHit)
         }
         else
         {
             EnemyAI.Instance?.AddGold(killReward);
         }
+    }
+
+    public void OnHeroLastHit(Health h)
+    {
+        if (h == null || (enemyCastle && h == enemyCastle.Health)) return;
+        int g = h.isStructure ? structureBounty : Mathf.RoundToInt(lastHitBase + h.max * lastHitPerHp);
+        AddGold(g);
+        Hud.Instance?.FloatText(h.transform.position + Vector3.up * 1.8f, "+" + g, Palette.Gold);
+        Hud.Instance?.PopGold();
+        Sfx.Play("blip", 0.6f, 0.05f);
     }
 
     // ---- Economy ----

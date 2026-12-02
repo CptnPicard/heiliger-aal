@@ -63,7 +63,7 @@ public class EnemyAI : MonoBehaviour
         if (free.Build(plan))
         {
             gold -= plan.cost;
-            Hud.Instance?.Notice($"Der Feind baut: {plan.name}", Palette.Enemy);
+            Hud.Instance?.Notice($"Die Franzosen bauen: {plan.name}", Palette.Enemy);
             plan = null;
         }
     }

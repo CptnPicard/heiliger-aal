@@ -36,7 +36,7 @@ public class Catapult : Unit
         Fx.Instance?.Lob(from, aim, flight, 6f, cow ? LobKind.Cow : LobKind.Boulder, landed =>
         {
             Fx.Instance.Impact(landed, radius, cow);
-            Fx.AreaDamage(landed, radius, GameLoop.Opponent(team), dmg, mult);
+            Fx.AreaDamage(landed, radius, GameLoop.Opponent(team), dmg, mult, siege: true);
         });
 
         yield return new WaitForSeconds(0.25f);
