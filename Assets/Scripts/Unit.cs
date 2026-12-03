@@ -7,11 +7,10 @@ public enum UnitKind { Rabbit, BlackKnight, Rider, Monk, Catapult, Prophet, Peas
 
 public enum OrderType { Idle, Move, AttackMove, Attack }
 
-// Base for every unit, steered like in Warcraft 3: it stands still until given an
-// order. Idle units defend themselves (they attack enemies that come within
-// aggro range, chase a little, then walk back). Move ignores enemies, Attack goes
-// for one target, AttackMove walks to a point and fights everything on the way.
-// Subclasses change the attack and the motion.
+// Base for every unit. Nobody steers them: once out of its building a unit
+// marches on the enemy Haupthaus (March) and fights everything on the way
+// (AttackMove). When walls leave no way through, it breaks down the nearest
+// enemy structure. Subclasses change the attack and the motion.
 [RequireComponent(typeof(NavMeshAgent), typeof(Health))]
 public class Unit : MonoBehaviour
 {
@@ -45,6 +44,8 @@ public class Unit : MonoBehaviour
     public Health OrderTarget => orderTarget;
     public Vector3 OrderPoint => orderPoint;
     public UnitDef Def { get; set; }
+    public Health Target => target;
+    public bool Marching { get; private set; }
 
     protected Health target;
     protected float cooldown;
@@ -118,6 +119,14 @@ public class Unit : MonoBehaviour
         repath = 0f;
     }
 
+    // Off to the enemy Haupthaus, for good.
+    public void March()
+    {
+        Marching = true;
+        var foe = GameLoop.Instance ? GameLoop.Instance.CastleOf(GameLoop.Opponent(Team)) : null;
+        if (foe) CommandAttackMove(foe.transform.position);
+    }
+
     public virtual void CommandStop()
     {
         OnNewOrder();
@@ -176,11 +185,13 @@ public class Unit : MonoBehaviour
                 {
                     Agent.isStopped = false;
                     SetDestination(orderPoint);
+                    if (Marching && Blocked()) { var wall = BlockingStructure(); if (wall) { CommandAttack(wall); break; } }
                     if (Arrived(orderPoint)) GoIdle();
                 }
                 break;
 
-            default: // Idle: defend the spot
+            default: // Idle: defend the spot (marching units march on)
+                if (Marching) { March(); break; }
                 Acquire();
                 if (target != null && (transform.position - anchor).Flat().magnitude > leash)
                     target = null; // gave up the chase
@@ -193,6 +204,24 @@ public class Unit : MonoBehaviour
                 else Agent.isStopped = true;
                 break;
         }
+    }
+
+    // No way through to the target (walls): the path ends short of it.
+    float blockedFor;
+    bool Blocked()
+    {
+        if (Agent.pathPending) return false;
+        bool partial = Agent.pathStatus != NavMeshPathStatus.PathComplete;
+        bool stuck = Agent.hasPath && Agent.velocity.sqrMagnitude < 0.04f && Agent.remainingDistance < 1.5f
+                     && (transform.position - orderPoint).Flat().magnitude > 4f;
+        blockedFor = partial || stuck ? blockedFor + Time.deltaTime : 0f;
+        return blockedFor > 0.6f;
+    }
+
+    Health BlockingStructure()
+    {
+        blockedFor = 0f;
+        return Health.Nearest(transform.position, GameLoop.Opponent(Team), 14f, structures: true);
     }
 
     void Acquire()

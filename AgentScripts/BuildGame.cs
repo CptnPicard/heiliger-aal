@@ -23,7 +23,7 @@ public static class BuildGame
     const string MeshDir = "Assets/Art/Meshes";
     const int UnitLayer = 2; // "Ignore Raycast": never blocks clicks or the NavMesh bake
     // the playable meadow: x in [-HX, HX], z in [-HZ, HZ]; forest beyond
-    const float HX = 75f, HZ = 32f, CastleX = 66f;
+    const float HX = 75f, HZ = 32f, CastleX = 69f;
     const float CamPitch = 50f;
 
     static System.Random rng;
@@ -72,44 +72,36 @@ public static class BuildGame
         var monk = MonkTemplate(templates);
         var catapult = CatapultTemplate(templates);
         var prophet = ProphetTemplate(templates);
-        var peasant = PeasantTemplate(templates);
 
-        var worker = U("Knecht", "Schürft Gold, hackt Holz, baut alles. Kämpft nur, wenn's sein muss.", 50, 0, 11f, Palette.Skin, peasant);
+        // units are free: each production building sends one out every `time` seconds
         var units = new[]
         {
-            U("Weißer Hase", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 45, 0, 9f, Palette.Snow, rabbit),
-            U("Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 75, 15, 13f, Palette.Hay, rider),
-            U("Schwarzer Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 120, 30, 20f, Palette.StoneCool, knight),
-            U("Granatenmönch", "Zählt bis drei (ungefähr). Flächenschaden.", 100, 40, 18f, Palette.Gold, monk),
-            U("Katapult", "Einzige echte Waffe gegen Türme. Manchmal fliegt eine Kuh.", 150, 70, 26f, Palette.Wood, catapult),
-            U("Prophet", "Predigt feindliche Truppen auf deine Seite.", 130, 50, 24f, Palette.Flower2, prophet),
+            U("Weißer Hase", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 0, 0, 8f, Palette.Snow, rabbit),
+            U("Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 0, 0, 12f, Palette.Hay, rider),
+            U("Schwarzer Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 0, 0, 18f, Palette.StoneCool, knight),
+            U("Granatenmönch", "Zählt bis drei (ungefähr). Flächenschaden.", 0, 0, 16f, Palette.Gold, monk),
+            U("Katapult", "Einzige echte Waffe gegen Türme und Mauern. Manchmal fliegt eine Kuh.", 0, 0, 24f, Palette.Wood, catapult),
+            U("Prophet", "Predigt feindliche Truppen auf deine Seite.", 0, 0, 22f, Palette.Flower2, prophet),
         };
+        string Every(int i) => $"Schickt alle {units[i].trainTime:0} s: {units[i].name}.";
         var defs = new[]
         {
-            B("Goldmine", "Nur auf einem Goldvorkommen. Knechte tragen das Gold zum Haupthaus.", 120, 0, 16f, BuildingKind.Mine, Palette.Gold, BuildingTemplate(templates, "Goldmine", Goldmine, 700f, 2.6f, 4.0f), -1, 2.6f),
-            B("Holzhütte", "Nur am Waldrand. Hier liefern die Knechte ihr Holz ab.", 90, 0, 14f, BuildingKind.LumberHut, Palette.Wood, BuildingTemplate(templates, "Holzhuette", Holzhuette, 500f, 2.4f, 3.4f), -1, 2.4f),
-            B("Hasenbau", "Bildet Weiße Hasen aus.", 100, 40, 22f, BuildingKind.Production, Palette.Snow, BuildingTemplate(templates, "Hasenbau", Hasenbau, 450f), 0),
-            B("Stall", "Bildet Steckenpferd-Reiter aus.", 120, 60, 24f, BuildingKind.Production, Palette.Hay, BuildingTemplate(templates, "Stall", Stall, 500f), 1),
-            B("Ritterhalle", "Bildet Schwarze Ritter aus.", 160, 90, 30f, BuildingKind.Production, Palette.StoneCool, BuildingTemplate(templates, "Ritterhalle", Ritterhalle, 600f), 2),
-            B("Kapelle", "Bildet Granatenmönche aus.", 160, 90, 30f, BuildingKind.Production, Palette.Gold, BuildingTemplate(templates, "Kapelle", Kapelle, 500f), 3),
-            B("Werkstatt", "Baut Katapulte.", 190, 120, 34f, BuildingKind.Production, Palette.Wood, BuildingTemplate(templates, "Werkstatt", Werkstatt, 500f), 4),
-            B("Sternenstall", "Bildet Propheten aus.", 200, 120, 34f, BuildingKind.Production, Palette.Flower2, BuildingTemplate(templates, "Sternenstall", Sternenstall, 450f), 5),
-            B("Wachturm", "Schießt mit der Armbrust auf Feinde in der Nähe. Nur Katapulte richten viel gegen ihn aus.", 130, 80, 28f, BuildingKind.Tower, Palette.Stone, TowerTemplate(templates), -1, 1.9f),
+            B("Goldmine", "Gräbt von selbst Gold. Auf einem Goldvorkommen doppelt so viel, bis es leer ist.", 100, 0, 12f, BuildingKind.Mine, Palette.Gold, BuildingTemplate(templates, "Goldmine", Goldmine, 700f, 2.6f, 4.0f), -1, 2.6f),
+            B("Hasenbau", Every(0), 120, 0, 14f, BuildingKind.Production, Palette.Snow, BuildingTemplate(templates, "Hasenbau", Hasenbau, 450f), 0),
+            B("Stall", Every(1), 160, 0, 16f, BuildingKind.Production, Palette.Hay, BuildingTemplate(templates, "Stall", Stall, 500f), 1),
+            B("Ritterhalle", Every(2), 220, 0, 20f, BuildingKind.Production, Palette.StoneCool, BuildingTemplate(templates, "Ritterhalle", Ritterhalle, 600f), 2),
+            B("Kapelle", Every(3), 200, 0, 18f, BuildingKind.Production, Palette.Gold, BuildingTemplate(templates, "Kapelle", Kapelle, 500f), 3),
+            B("Werkstatt", Every(4), 260, 0, 22f, BuildingKind.Production, Palette.Wood, BuildingTemplate(templates, "Werkstatt", Werkstatt, 500f), 4),
+            B("Sternenstall", Every(5), 260, 0, 22f, BuildingKind.Production, Palette.Flower2, BuildingTemplate(templates, "Sternenstall", Sternenstall, 450f), 5),
+            B("Wachturm", "Schießt auf Feinde in der Nähe. Frei oder in eine eigene Mauer gesetzt.", 120, 0, 12f, BuildingKind.Tower, Palette.Stone, TowerTemplate(templates), -1, 1.9f, 1),
+            B("Mauer", "Ein Feld Mauer. Ziehen baut eine ganze Reihe. Feinde müssen sie einreißen.", 10, 0, 2f, BuildingKind.Wall, Palette.StoneCool, WallTemplate(templates), -1, 1.6f, 1),
+            B("Tor", "In eine eigene Mauer setzen. Nur eigene Truppen kommen durch.", 40, 0, 5f, BuildingKind.Gate, Palette.Wood, GateTemplate(templates), -1, 1.6f, 1),
         };
         foreach (var d in defs)
         {
             var tr = d.template.GetComponent<Trainer>();
             if (d.trains >= 0) tr.options = new[] { units[d.trains] };
             else Object.DestroyImmediate(tr);
-        }
-        foreach (var c in new[] { playerCastle, enemyCastle })
-        {
-            var tr = c.gameObject.AddComponent<Trainer>();
-            tr.options = new[] { worker };
-            var door = new GameObject("Door").transform;
-            door.SetParent(c.transform, false);
-            door.localPosition = new Vector3(0, 0, 7.2f);
-            tr.door = door;
         }
 
         // gold veins (point-symmetric): one by each Haupthaus, one further out by a
@@ -124,7 +116,8 @@ public static class BuildGame
             BuildDeposit(veins, -pos, amount);
         }
         var hudArt = new HudArt();
-        MakeHudArt(hudArt, playerCastle, firstVein, worker, units, defs);
+        MakeHudArt(hudArt, playerCastle, firstVein, units, defs);
+        hudArt.minimap = MinimapArt();
 
         // ---- gameplay camera: follows a pivot the RtsCamera moves ----
         var pivot = new GameObject("CameraPivot");
@@ -152,7 +145,6 @@ public static class BuildGame
         // ---- game: loop, AI, audio, HUD, input, cameras, save ----
         var game = new GameObject("Game");
         var loop = game.AddComponent<GameLoop>();
-        loop.worker = worker;
         loop.units = units;
         loop.buildings = defs;
         loop.playerCastle = playerCastle;
@@ -165,18 +157,12 @@ public static class BuildGame
         hud.art = hudArt;
         hud.paperFont = AssetDatabase.LoadAssetAtPath<Font>("Assets/Art/Fonts/IMFellEnglish.ttf");
         hud.cursor = PaperCursor(out hud.cursorHotspot);
+        hud.mapRect = new Vector4(MapMinX, MapMinZ, MapMaxX, MapMaxZ);
         var input = game.AddComponent<InputRouter>();
         input.cam = Camera.main;
         input.clickMask = ~(1 << UnitLayer);
         input.ghostMaterial = ghostMat;
-        {
-            // the rally flag: a little blue paper banner on a pole
-            var flag = new GameObject("RallyFlagTemplate");
-            flag.transform.SetParent(game.transform, false);
-            PaperArt.Card(PaperArt.Plane(flag.transform), PaperArt.Flag(true), Vector3.zero, new Vector2(8f / 130f, 0f), 0.85f, "Flag").shadowCastingMode = ShadowCastingMode.On;
-            flag.SetActive(false);
-            input.rallyFlag = flag;
-        }
+        input.boardMaterial = BoardMaterial();
         var director = game.AddComponent<CameraDirector>();
         director.titleCam = titleCam;
         director.gameCam = gameCam;
@@ -210,8 +196,23 @@ public static class BuildGame
     static UnitDef U(string name, string blurb, int gold, int wood, float time, Color icon, Unit template) =>
         new UnitDef { name = name, blurb = blurb, gold = gold, wood = wood, trainTime = time, iconColor = icon, template = template };
 
-    static BuildingDef B(string name, string blurb, int gold, int wood, float time, BuildingKind kind, Color icon, Building template, int trains, float radius = 2.8f) =>
-        new BuildingDef { name = name, blurb = blurb, gold = gold, wood = wood, buildTime = time, kind = kind, iconColor = icon, template = template, trains = trains, radius = radius };
+    static BuildingDef B(string name, string blurb, int gold, int wood, float time, BuildingKind kind, Color icon, Building template, int trains, float radius = 2.8f, int cells = 2) =>
+        new BuildingDef { name = name, blurb = blurb, gold = gold, wood = wood, buildTime = time, kind = kind, iconColor = icon, template = template, trains = trains, radius = radius, cells = cells };
+
+    // the chessboard shown while building: unlit, coloured per square by vertex colour
+    static Material BoardMaterial()
+    {
+        const string path = MatDir + "/Chessboard.mat";
+        var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (m == null)
+        {
+            m = new Material(Shader.Find("Sprites/Default"));
+            AssetDatabase.CreateAsset(m, path);
+        }
+        m.renderQueue = 3000;
+        EditorUtility.SetDirty(m);
+        return m;
+    }
 
     // ==================================================================== assets
     static void MakeAssets()
@@ -618,34 +619,17 @@ public static class BuildGame
         // forest: dense mixed band north and south, and behind both castles
         var forest = new GameObject("Forest").transform;
         forest.SetParent(world, false);
-        // the two front rows inside the map can be chopped: not static, trunk collider
-        var woods = new GameObject("Woods").transform;
         for (float x = -HX - 22; x <= HX + 22; x += 2.5f)
             for (float zAbs = HZ + 0.5f; zAbs <= HZ + 18f; zAbs += 2.6f)
                 foreach (var side in new[] { 1f, -1f })
                 {
                     var p = new Vector3(x + R(-1f, 1f), 0, side * (zAbs + R(-0.9f, 0.9f)));
-                    bool harvest = zAbs < HZ + 3.5f && Mathf.Abs(p.x) < HX + 1f;
-                    var t = Tree(harvest ? woods : forest, p, zAbs < HZ + 3.5f);
-                    if (harvest) Harvestable(t);
+                    Tree(forest, p, zAbs < HZ + 3.5f);
                 }
         for (float xAbs = HX + 4.5f; xAbs <= HX + 20f; xAbs += 2.6f)
             for (float z = -HZ; z <= HZ; z += 2.6f)
                 foreach (var side in new[] { 1f, -1f })
                     Tree(forest, new Vector3(side * (xAbs + R(-0.8f, 0.8f)), 0, z + R(-0.9f, 0.9f)), xAbs < HX + 7f);
-        // groves out on the meadow (point-symmetric): wood away from the edges
-        foreach (var g in new[] { new Vector2(-45f, -25f), new Vector2(-22f, 24f), new Vector2(-50f, 26f) })
-            foreach (var sign in new[] { 1f, -1f })
-            {
-                var c = g * sign;
-                for (int i = 0; i < 16; i++)
-                {
-                    float a = R(0f, Mathf.PI * 2f), r = Mathf.Sqrt(R(0f, 1f)) * 5f;
-                    var p = new Vector3(c.x + Mathf.Cos(a) * r * 1.3f, 0, c.y + Mathf.Sin(a) * r * 0.8f);
-                    if (Mathf.Abs(p.z) > HZ - 0.5f) continue;
-                    Harvestable(Tree(woods, p, true));
-                }
-            }
         for (int i = 0; i < 60; i++)
         {
             float x = R(-HX, HX), z = (rng.Next(2) == 0 ? 1 : -1) * R(HZ - 2f, HZ - 0.5f);
@@ -680,14 +664,6 @@ public static class BuildGame
         return false;
     }
 
-    static void Harvestable(Transform t)
-    {
-        var col = t.gameObject.AddComponent<CapsuleCollider>();
-        col.radius = 0.45f;
-        col.height = 2.4f;
-        col.center = new Vector3(0, 1.2f, 0);
-        t.gameObject.AddComponent<WoodTree>();
-    }
 
     // a cut-out on the ground, facing the camera
     static Transform Standee(Transform parent, PaperSprite sprite, Vector3 pos, float scale, bool mirror, bool shadows = true, string name = null)
@@ -874,6 +850,111 @@ public static class BuildGame
         tower.range = 11f;
         tower.damageVsUnits = 22f;
         tower.interval = 1.5f;
+        return b;
+    }
+
+    // A paper sheet standing in `parent`: its picture faces local -z (as a card
+    // does), its foot at `pos`. Size from the picture, unless given.
+    static Transform Sheet(Transform parent, PaperSprite sp, Vector3 pos, Quaternion rot, Vector2? size = null, bool team = false, (PaperSprite, PaperSprite) teamSp = default)
+    {
+        var h = new GameObject("Sheet").transform;
+        h.SetParent(parent, false);
+        h.localPosition = pos;
+        h.localRotation = rot;
+        var r = team ? PaperArt.TeamCard(h, teamSp, Vector3.zero, new Vector2(0.5f, 0.01f))
+                     : PaperArt.Card(h, sp, Vector3.zero, new Vector2(0.5f, 0.01f));
+        if (size.HasValue)
+        {
+            r.transform.localScale = new Vector3(size.Value.x, size.Value.y, 1f);
+            r.transform.localPosition = new Vector3(0f, size.Value.y * 0.49f, 0f);
+        }
+        return h;
+    }
+
+    // a sheet lying flat at height y, picture up
+    static void Lid(Transform parent, PaperSprite sp, Vector3 pos, Vector2 size)
+    {
+        var h = new GameObject("Lid").transform;
+        h.SetParent(parent, false);
+        h.localPosition = pos;
+        h.localRotation = Quaternion.LookRotation(Vector3.down, Vector3.forward);
+        PaperArt.Card(h, sp, Vector3.zero, new Vector2(0.5f, 0.5f)).transform.localScale = new Vector3(size.x, size.y, 1f);
+    }
+
+    const float WallT = 0.9f;     // between the two sheets
+    const float WalkY = 1.6f;     // walkway height: the top of the strip's brickwork
+    const float PostW = 1.36f, PostLidY = 2.5f;
+
+    static Quaternion Facing(Vector3 outward) => Quaternion.LookRotation(-outward, Vector3.up);
+
+    // one square of wall, built like a paper model: a little folded tower where
+    // the wall turns or ends; arms to the neighbours (WallPiece shows them), each
+    // two upright sheets with battlements cut into their top, and a walkway
+    static Building WallTemplate(Transform templates)
+    {
+        var arms = new Transform[4];
+        GameObject post = null;
+        var b = BuildingTemplate(templates, "Mauer", v =>
+        {
+            var strip = PaperArt.WallStrip();
+            var walk = PaperArt.WallWalk();
+            var postSp = PaperArt.WallPost();
+            var lid = PaperArt.WallLid();
+            var p = new GameObject("Post").transform;
+            p.SetParent(v, false);
+            foreach (var d in new[] { Vector3.right, Vector3.forward, Vector3.left, Vector3.back })
+                Sheet(p, postSp, d * PostW * 0.5f, Facing(d));
+            Lid(p, lid, new Vector3(0, PostLidY, 0), new Vector2(PostW, PostW));
+            post = p.gameObject;
+            var dirs = new[] { Vector3.right, Vector3.forward, Vector3.left, Vector3.back };
+            for (int i = 0; i < 4; i++)
+            {
+                var arm = new GameObject("Arm" + i).transform;
+                arm.SetParent(v, false);
+                // the arm's own x runs out to the neighbour, its z across the wall
+                arm.localRotation = Quaternion.LookRotation(Vector3.Cross(dirs[i], Vector3.up), Vector3.up);
+                foreach (var side in new[] { -1f, 1f })
+                    Sheet(arm, strip, new Vector3(1.5f, 0f, side * WallT * 0.5f), Facing(new Vector3(0, 0, side)));
+                Lid(arm, walk, new Vector3(1.5f, WalkY, 0f), new Vector2(3.06f, WallT));
+                arm.gameObject.SetActive(false);
+                arms[i] = arm;
+            }
+        }, 380f, 1.6f, 3.0f);
+        b.GetComponent<Health>().nonSiegeFactor = 0.6f;
+        var wp = b.gameObject.AddComponent<WallPiece>();
+        wp.arms = arms;
+        wp.post = post;
+        return b;
+    }
+
+    // a gate: two arched sheets with the wings between them and a walkway over
+    // the arch; turned in line with the wall (WallPiece). No obstacle: the Gate
+    // script lets friends through and holds foes.
+    static Building GateTemplate(Transform templates)
+    {
+        var wings = new List<Transform>();
+        Transform turn = null;
+        var b = BuildingTemplate(templates, "Tor", v =>
+        {
+            turn = new GameObject("Turn").transform;
+            turn.SetParent(v, false);
+            var arch = PaperArt.TorBogen();
+            foreach (var side in new[] { -1f, 1f })
+                Sheet(turn, arch, new Vector3(0f, 0f, side * WallT * 0.5f), Facing(new Vector3(0, 0, side)), new Vector2(3.04f, 3.12f));
+            Lid(turn, PaperArt.WallWalk(), new Vector3(0f, 2.42f, 0f), new Vector2(3.04f, WallT));
+            foreach (var left in new[] { true, false })
+            {
+                var w = new GameObject(left ? "WingL" : "WingR").transform;
+                w.SetParent(turn, false);
+                w.localPosition = new Vector3((left ? -0.86f : 0.86f) * 1.04f, 0f, 0f);
+                PaperArt.TeamCard(w, PaperArt.TorFluegel(left), Vector3.zero, new Vector2(left ? 0f : 1f, 0f), 1.04f);
+                wings.Add(w);
+            }
+        }, 550f, 1.6f, 3.0f);
+        Object.DestroyImmediate(b.GetComponent<NavMeshObstacle>());
+        b.GetComponent<Health>().nonSiegeFactor = 0.6f;
+        b.gameObject.AddComponent<Gate>().wings = wings.ToArray();
+        b.gameObject.AddComponent<WallPiece>().turn = turn;
         return b;
     }
 
@@ -1173,25 +1254,6 @@ public static class BuildGame
 
     // Knecht: a farmhand in nothing but short trousers, googly eyes, a big nose
     // and a hatchet. Carries a gold sack on his back or a log on his shoulder.
-    static Unit PeasantTemplate(Transform templates)
-    {
-        var go = UnitRoot(templates, "Peasant", 0f, out var b);
-        var sack = PaperArt.Card(b, PaperArt.GoldSack(), new Vector3(-0.3f, 0.92f, 0.03f), new Vector2(0.5f, 0.5f)).transform;
-        PaperArt.TeamCard(b, PaperArt.PeasantBody(), Vector3.zero, new Vector2(0.5f, 0f));
-        HeadEyes(b, 100, new Vector2(50, 140), 28);
-        var log = PaperArt.Card(b, PaperArt.Log(), new Vector3(-0.12f, 1.16f, -0.05f), new Vector2(0.5f, 0.5f)).transform;
-        log.localRotation = Quaternion.Euler(0, 0, 12f);
-        var arm = PaperArt.Joint(b, "ToolArm", new Vector3(0.14f, 1.1f, -0.03f), PaperArt.PeasantArm(), new Vector2(15f / 90f, 54f / 62f));
-        arm.localRotation = Quaternion.Euler(0, 0, 20f);
-        var p = FinishUnit<Peasant>(go, b, 0f, 1.1f, UnitKind.Peasant, "Knecht", 60f, 4f, 0.5f, 1.2f, 0.8f, 0f, 3.6f, 0.32f);
-        p.toolArm = arm;
-        p.goldSack = sack.gameObject;
-        p.log = log.gameObject;
-        p.leash = 4f;
-        sack.gameObject.SetActive(false);
-        log.gameObject.SetActive(false);
-        return p;
-    }
 
     static Unit ProphetTemplate(Transform templates)
     {
@@ -1741,6 +1803,67 @@ public static class BuildGame
         return SaveSprite(px, IconSize, IconSize, $"{IconDir}/{name}.png", Vector4.zero);
     }
 
+    // ---- the minimap: an old hand-coloured map of the field (static part only;
+    // units, buildings, gold and the camera view are drawn on it by the Hud)
+    const float MapMinX = -HX - 4f, MapMaxX = HX + 4f, MapMinZ = -HZ - 4f, MapMaxZ = HZ + 4f;
+    static Sprite MinimapArt()
+    {
+        const int W = 840;
+        int H = Mathf.RoundToInt(W * (MapMaxZ - MapMinZ) / (MapMaxX - MapMinX));
+        float sx = W / (MapMaxX - MapMinX), sz = H / (MapMaxZ - MapMinZ);
+        Color ink = PaperArt.Ink, paper = PaperArt.PaperColor;
+        Color meadow = Color.Lerp(paper, PaperArt.Hex("#9DB062"), 0.5f), wild = Color.Lerp(paper, PaperArt.Hex("#6F8A47"), 0.6f);
+        Color road = Color.Lerp(paper, PaperArt.Hex("#C8A46A"), 0.65f);
+        Color leaf = PaperArt.Hex("#5E7F3E"), leafDark = PaperArt.Hex("#3F5A2C");
+        var px = new Color[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                float wx = MapMinX + (x + 0.5f) / sx, wz = MapMinZ + (y + 0.5f) / sz;
+                var p = new Vector2(x, y);
+                bool inside = Mathf.Abs(wx) < HX + 0.5f && Mathf.Abs(wz) < HZ + 0.5f;
+                var c = inside ? meadow : wild;
+                if (!inside) c = Color.Lerp(c, ink, Hatch(p, 4f, 1f, -40f) * 0.3f);
+                float dr = Mathf.Abs(wz - LaneZ(wx)) - 3.7f;
+                if (Mathf.Abs(wx) < CastleX + 4f)
+                {
+                    c = Color.Lerp(c, road, Cov(dr * sz));
+                    c = Color.Lerp(c, ink, Cov(Mathf.Abs(dr * sz) - 0.9f) * 0.75f);
+                }
+                c = Grain(c, p, 0.06f);
+                c.a = 1f;
+                px[y * W + x] = c;
+            }
+        // every tree as a little inked crown, back rows first
+        var trees = new List<Vector3>();
+        foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Exclude))
+            if (t.name == "Tree") trees.Add(t.position);
+        trees.Sort((a, b) => b.z.CompareTo(a.z));
+        foreach (var t in trees)
+        {
+            float cx = (t.x - MapMinX) * sx, cy = (t.z - MapMinZ) * sz, r = 1.25f * sx;
+            for (int y = Mathf.Max(0, (int)(cy - r - 2)); y < Mathf.Min(H, (int)(cy + r + 3)); y++)
+                for (int x = Mathf.Max(0, (int)(cx - r - 2)); x < Mathf.Min(W, (int)(cx + r + 3)); x++)
+                {
+                    var q = new Vector2(x + 0.5f - cx, y + 0.5f - cy);
+                    float d = q.magnitude - r;
+                    if (d > 1f) continue;
+                    var c = Color.Lerp(leaf, leafDark, Mathf.Clamp01(0.5f - q.y / r * 0.5f + q.x / r * 0.3f));
+                    c = Color.Lerp(c, ink, Cov(-(d + 1.3f)) * 0.85f);
+                    px[y * W + x] = Color.Lerp(px[y * W + x], c, Cov(d));
+                }
+        }
+        // a double ink rule round the sheet
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                float e = Mathf.Min(Mathf.Min(x, y), Mathf.Min(W - 1 - x, H - 1 - y));
+                float a = Mathf.Max(Cov(Mathf.Abs(e - 1.5f) - 1.5f), 0.7f * Cov(Mathf.Abs(e - 6f) - 0.6f));
+                px[y * W + x] = Color.Lerp(px[y * W + x], ink, a);
+            }
+        return SaveSprite(px, W, H, $"{UiDir}/Minimap.png", Vector4.zero);
+    }
+
     // The mouse pointer: a little engraved hand pointing up-left, out of a lace cuff.
     const int CursorPx = 48;
     static Texture2D PaperCursor(out Vector2 hotspot)
@@ -2089,13 +2212,12 @@ public static class BuildGame
         });
     }
 
-    static void MakeHudArt(HudArt art, Castle castle, GoldDeposit deposit, UnitDef worker, UnitDef[] units, BuildingDef[] defs)
+    static void MakeHudArt(HudArt art, Castle castle, GoldDeposit deposit, UnitDef[] units, BuildingDef[] defs)
     {
         EnsureFolder(IconDir);
         EnsureFolder(UiDir);
         UiFrames(art);
         CommandIcons(art);
-        worker.icon = RenderIcon(worker.template.gameObject, "Unit_Knecht", Palette.Hay, true);
         for (int i = 0; i < units.Length; i++)
             units[i].icon = RenderIcon(units[i].template.gameObject, "Unit_" + units[i].template.name, Color.Lerp(units[i].iconColor, Palette.Ally, 0.35f), true);
         foreach (var d in defs)

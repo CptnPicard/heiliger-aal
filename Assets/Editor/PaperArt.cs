@@ -890,6 +890,91 @@ public static class PaperArt
         Roof(s, roof, team, 24, 18);
     });
 
+    // ================================================================= walls
+    // Walls are cut-outs too: a post on every square, facing the camera, and
+    // between posts a strip of wall with its battlements cut into the top edge.
+    static readonly Func<Vector2, float> WallShade = p => 0.14f;
+
+    public static PaperSprite WallPost() => Paint("MauerPfosten", 136, 300, HousePx, s =>
+    {
+        Func<Vector2, float> body = p => Mathf.Min(Box(p, new Vector2(68, 120), new Vector2(62, 118)),
+            Mathf.Min(Box(p, new Vector2(68, 244), new Vector2(66, 8)),
+            Mathf.Min(Box(p, new Vector2(24, 270), new Vector2(18, 24)), Box(p, new Vector2(112, 270), new Vector2(18, 24)))));
+        s.Fill(body, StoneBlue, p => 0.1f + Mathf.Pow(Mathf.Abs(p.x - 68f) / 68f, 1.6f) * 0.45f, 90f, 4.5f);
+        s.InkWhere(p => Box(p, new Vector2(68, 120), new Vector2(58, 112)), p => Bricks(p, 22, 40));
+        s.Fill(p => Box(p, new Vector2(68, 150), new Vector2(7, 22)), Ink, p => 0f, 0f, 3f, 2f, 1f);
+    });
+
+    // one strip, post to post (3 m): battlements along the top
+    public static PaperSprite WallStrip() => Paint("MauerStreifen", 306, 220, HousePx, s =>
+    {
+        Func<Vector2, float> body = p =>
+        {
+            // runs past both ends: no paper edge where strips meet
+            float d = Box(p, new Vector2(153, 82), new Vector2(170, 80));
+            for (int k = 0; k < 5; k++)
+                d = Mathf.Min(d, Box(p, new Vector2(30.6f + k * 61.2f, 184), new Vector2(19, 26)));
+            return d;
+        };
+        s.Fill(body, StoneBlue, WallShade, 90f, 4.5f);
+        s.InkWhere(p => Box(p, new Vector2(153, 82), new Vector2(170, 76)), p => Bricks(p, 22, 51));
+        s.Fill(p => Box(p, new Vector2(153, 160), new Vector2(170, 5)), StoneBlue, p => 0.45f, 0f, 4.5f, 2.2f, 2f);
+        foreach (var x in new[] { 40f, 140f, 250f })
+            s.Fill(p => Ell(p, new Vector2(x, 8), new Vector2(16, 7)), Leaf, p => 0.3f, 60f, 3f, 2f, 2f);
+    });
+
+    // the walkway glued on top between the two wall sheets (and the lid of a post)
+    public static PaperSprite WallWalk() => Paint("MauerGang", 306, 100, HousePx, s =>
+    {
+        Func<Vector2, float> body = p => Box(p, new Vector2(153, 50), new Vector2(170, 46));
+        s.Fill(body, StoneBlue, p => 0.3f, 30f, 5f);
+        s.InkWhere(p => Box(p, new Vector2(153, 50), new Vector2(170, 38)), p => Bricks(new Vector2(p.y, p.x), 51f, 38f) * 0.7f);
+    });
+
+    public static PaperSprite WallLid() => Paint("MauerDeckel", 140, 140, HousePx, s =>
+    {
+        Func<Vector2, float> body = p => Box(p, new Vector2(70, 70), new Vector2(66, 66));
+        s.Fill(body, StoneBlue, p => 0.3f, 30f, 5f);
+        s.InkWhere(p => Box(p, new Vector2(70, 70), new Vector2(58, 58)), p => Bricks(p, 29f, 29f) * 0.7f);
+    });
+
+    // The gate: a stone arch; its two wooden wings fold aside for friends.
+    const float GateArchY = 112f, GateArchR = 86f, GateHalf = 86f;
+
+    public static PaperSprite TorBogen() => Paint("TorBogen", 292, 300, HousePx, s =>
+    {
+        Func<Vector2, float> opening = p => Mathf.Min(Box(p, new Vector2(146, GateArchY * 0.5f - 2f), new Vector2(GateHalf, GateArchY * 0.5f + 2f)), Circ(p, new Vector2(146, GateArchY), GateArchR));
+        Func<Vector2, float> body = p => Mathf.Max(Box(p, new Vector2(146, 118), new Vector2(144, 116)), -opening(p));
+        Func<Vector2, float> sh = p => 0.12f + Mathf.Pow(Mathf.Abs(p.x - 146f) / 146f, 1.5f) * 0.4f;
+        s.Fill(body, StoneBlue, sh, 90f, 4.5f);
+        s.InkWhere(body, p => Bricks(p, 22, 46));
+        s.Fill(p => Mathf.Max(Mathf.Abs(Circ(p, new Vector2(146, GateArchY), GateArchR + 11f)) - 11f, GateArchY - 4f - p.y), StoneBlue, p => 0.3f, 0f, 4.5f, 2.6f, 3f);
+        for (int i = 0; i <= 8; i++)
+        {
+            float a = Mathf.PI * i / 8f;
+            var d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+            var c = new Vector2(146, GateArchY);
+            s.InkWhere(p => Mathf.Abs(Circ(p, c, GateArchR + 11f)) - 11f, p => Mathf.Abs(Vector2.Dot(p - c, new Vector2(-d.y, d.x))) < 1.6f && Vector2.Dot(p - c, d) > 0 ? 1f : 0f);
+        }
+        foreach (var x in new[] { 40f, 146f, 252f })
+        {
+            s.Fill(p => Box(p, new Vector2(x, 260), new Vector2(34, 26)), StoneBlue, sh, 90f, 4.5f);
+            s.InkWhere(p => Box(p, new Vector2(x, 260), new Vector2(34, 26)), p => Bricks(p, 22, 36));
+        }
+    });
+
+    public static (PaperSprite, PaperSprite) TorFluegel(bool left) => PaintTeam(left ? "TorFluegelL" : "TorFluegelR", GateHalf, GateArchY + GateArchR, HousePx, (s, team) =>
+    {
+        float cx = left ? GateHalf : 0f;
+        Func<Vector2, float> wing = p => Mathf.Min(Box(p, new Vector2(GateHalf * 0.5f, GateArchY * 0.5f), new Vector2(GateHalf * 0.5f, GateArchY * 0.5f)), Circ(p, new Vector2(cx, GateArchY), GateArchR)) + 3f;
+        s.Fill(wing, Wood, p => 0.25f + Mathf.Repeat(p.x, 21f) / 21f * 0.3f, 90f, 4f, 2.6f, 3f);
+        s.InkWhere(wing, p => Mathf.Repeat(p.x - (left ? 0f : 2f), 21f) < 1.8f ? 1f : 0f);
+        foreach (var y in new[] { 34f, 128f })
+            s.Fill(p => Mathf.Max(wing(p), Mathf.Abs(p.y - y) - 7f), Iron, p => 0.35f, 0f, 3f, 2f, 1.5f);
+        s.Fill(p => Mathf.Max(wing(p) + 6f, Mathf.Abs(p.y - 82f) - 13f), team, p => 0.25f, 60f, 3.5f, 2f, 2f);
+        s.Fill(p => Circ(p, new Vector2(left ? GateHalf - 16f : 16f, 70f), 6f), Iron, p => 0.2f, 0f, 3f, 2f, 1f);
+    }, 3);
+
     // ================================================================= castles
     const float CastlePx = 62f;
 

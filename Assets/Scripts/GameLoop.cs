@@ -4,9 +4,9 @@ using UnityEngine.SceneManagement;
 
 public enum RunState { Ready, Running, Paused, Won, Lost }
 
-public enum BuildingKind { Production, Mine, LumberHut, Tower }
+public enum BuildingKind { Production, Mine, Tower, Wall, Gate }
 
-// A unit that a building (or the Haupthaus) can train.
+// A unit a production building sends out, for free, every `trainTime` seconds.
 [Serializable]
 public class UnitDef
 {
@@ -20,7 +20,7 @@ public class UnitDef
     public Unit template;
 }
 
-// A building a Knecht can put up.
+// A building the player puts on the chessboard.
 [Serializable]
 public class BuildingDef
 {
@@ -36,6 +36,8 @@ public class BuildingDef
     public Building template;
     [Tooltip("Index into GameLoop.units; -1 = trains nothing.")]
     public int trains = -1;
+    [Tooltip("Footprint in chessboard cells (n x n).")]
+    public int cells = 2;
 }
 
 // The one owner of run state and of both teams' stock of gold and wood.
@@ -45,21 +47,23 @@ public class GameLoop : MonoBehaviour
     public static GameLoop Instance { get; private set; }
 
     [Header("Economy")]
-    public int startGold = 350;
-    public int startWood = 60;
+    public int startGold = 400;
+    public int startWood = 0;
     public int maxUnitsPerTeam = 50;
-    public int startWorkers = 5;
-    public int goldPerTrip = 10;
-    public int woodPerTrip = 10;
+    [Tooltip("Seconds between pay-outs.")]
+    public float incomeInterval = 2f;
+    [Tooltip("Gold the Haupthaus brings in per pay-out.")]
+    public int castleIncome = 4;
+    [Tooltip("Gold each finished Goldmine brings per pay-out; on a gold vein twice as much, until it runs dry.")]
+    public int mineIncome = 10;
 
     [Header("Map")]
     [Tooltip("Half size of the buildable meadow (x, z).")]
     public Vector2 mapHalf = new Vector2(73.5f, 32.5f);
 
     [Header("Content")]
-    public UnitDef worker;          // trained in the Haupthaus
-    public UnitDef[] units;         // trained in the production buildings
-    public BuildingDef[] buildings; // what a Knecht can build
+    public UnitDef[] units;         // sent out by the production buildings
+    public BuildingDef[] buildings; // what can be built
 
     [Header("Scene references")]
     public Castle playerCastle;     // the Haupthaus of each side
@@ -75,6 +79,7 @@ public class GameLoop : MonoBehaviour
     readonly int[] gold = new int[2];
     readonly int[] wood = new int[2];
     RunState stateBeforePause;
+    float incomeTimer;
 
     void Awake()
     {
@@ -92,32 +97,45 @@ public class GameLoop : MonoBehaviour
     {
         playerCastle.Health.Died += _ => Lose();
         enemyCastle.Health.Died += _ => Win();
-        SpawnWorkers(playerCastle);
-        SpawnWorkers(enemyCastle);
         StateChanged?.Invoke(State);
-    }
-
-    // Each side starts with a handful of Knechte in front of its Haupthaus.
-    void SpawnWorkers(Castle castle)
-    {
-        if (castle == null || worker == null || worker.template == null) return;
-        var t = castle.transform;
-        var tr = castle.GetComponent<Trainer>();
-        Vector3 door = tr && tr.door ? tr.door.position : t.position + t.forward * 7f;
-        for (int i = 0; i < startWorkers; i++)
-        {
-            Vector3 p = door + t.forward * (1.2f + (i % 2) * 1.2f) + t.right * (i - (startWorkers - 1) * 0.5f) * 1.3f;
-            if (!UnityEngine.AI.NavMesh.SamplePosition(p, out var hit, 3f, UnityEngine.AI.NavMesh.AllAreas)) continue;
-            var u = Instantiate(worker.template, hit.position, Quaternion.LookRotation(t.forward));
-            u.gameObject.SetActive(true);
-            u.Def = worker;
-            u.Init(castle.Health.team);
-        }
     }
 
     void Update()
     {
-        if (State == RunState.Running) RunTime += Time.deltaTime;
+        if (State != RunState.Running) return;
+        RunTime += Time.deltaTime;
+        incomeTimer += Time.deltaTime;
+        if (incomeTimer < incomeInterval) return;
+        incomeTimer -= incomeInterval;
+        PayOut(Team.Ally);
+        PayOut(Team.Enemy);
+    }
+
+    // The Haupthaus brings a little, every finished Goldmine more (twice on a vein).
+    void PayOut(Team t)
+    {
+        var castle = CastleOf(t);
+        if (castle == null || castle.Health.IsDead) return;
+        int sum = castleIncome;
+        foreach (var mine in Building.All)
+        {
+            if (!mine.IsMine || mine.Team != t || !mine.Ready || mine.Health.IsDead) continue;
+            int got = mine.Deposit && !mine.Deposit.Empty ? mine.Deposit.Take(mineIncome * 2) : mineIncome;
+            sum += got;
+            if (got > 0 && t == Team.Ally) Hud.Instance?.FloatText(mine.transform.position + Vector3.up * 2.5f, "+" + got, Palette.Gold);
+        }
+        gold[(int)t] += sum;
+        if (t == Team.Ally) Hud.Instance?.PopGold();
+    }
+
+    // Gold per second right now: Haupthaus plus working mines.
+    public float Income(Team t)
+    {
+        int sum = castleIncome;
+        foreach (var mine in Building.All)
+            if (mine.IsMine && mine.Team == t && mine.Ready && !mine.Health.IsDead)
+                sum += mine.Deposit && !mine.Deposit.Empty ? mineIncome * 2 : mineIncome;
+        return sum / incomeInterval;
     }
 
     public Castle CastleOf(Team t) => t == Team.Ally ? playerCastle : enemyCastle;

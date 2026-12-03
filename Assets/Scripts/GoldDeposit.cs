@@ -3,7 +3,7 @@ using UnityEngine;
 using UnityEngine.AI;
 
 // A gold vein in the ground. Worth nothing until someone builds a Goldmine on
-// it; then Knechte carry its gold to their Haupthaus, until it runs dry.
+// it; the mine then digs its gold out by itself, until it runs dry.
 public class GoldDeposit : MonoBehaviour
 {
     public static readonly List<GoldDeposit> All = new List<GoldDeposit>();

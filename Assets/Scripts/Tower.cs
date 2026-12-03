@@ -2,7 +2,7 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.AI;
 
-// Wachturm, built by Knechte. Shoots the nearest enemy unit once finished.
+// Wachturm, free or set into a wall. Shoots the nearest enemy unit once finished.
 // Only catapults really hurt it (Health.nonSiegeFactor).
 // The French towers jeer at the English now and then, in their own words.
 [RequireComponent(typeof(Health))]

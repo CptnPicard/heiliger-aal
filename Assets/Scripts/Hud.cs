@@ -12,7 +12,7 @@ using UnityEngine.UI;
 public class HudArt
 {
     public Sprite panel, slot, highlight, bar, barFill, button, badge, bubble, banner, eel;
-    public Sprite attack, stop, work, cancel, rally, gold, wood, food, castle, deposit;
+    public Sprite attack, stop, work, cancel, rally, gold, wood, food, castle, deposit, minimap;
 }
 
 // The game shell and HUD, built in code with uGUI + TextMeshPro, palette-styled.
@@ -26,6 +26,7 @@ public class Hud : MonoBehaviour
     public HudArt art = new HudArt();
     public Font paperFont; // IM FELL English (OFL), set by the scene builder
     public Texture2D cursor; // a little paper pointing finger
+    public Vector4 mapRect;  // the minimap's world area: min x, min z, max x, max z
     public Vector2 cursorHotspot;
 
     // the printed-paper look: ink on cream, red rubric headings, dark ochre gold
@@ -58,7 +59,7 @@ public class Hud : MonoBehaviour
     RectTransform titleEel;
     Image allyFill, enemyFill, flash, fade, hitEdge, dragBox, tipIcon;
     RectTransform goldPanel;
-    float goldShown, woodShown, allyShown = 1f, enemyShown = 1f;
+    float goldShown, allyShown = 1f, enemyShown = 1f;
     float noticeUntil;
 
     // ---- bottom: selection info + command card ----
@@ -122,7 +123,6 @@ public class Hud : MonoBehaviour
         var loop = GameLoop.Instance;
         loop.StateChanged += OnState;
         goldShown = loop.Gold(Team.Ally);
-        woodShown = loop.Wood(Team.Ally);
         OnState(loop.State);
     }
 
@@ -169,8 +169,7 @@ public class Hud : MonoBehaviour
         goldPanel = Panel(hudGroup.transform, "Resources", new Vector2(0, 1), new Vector2(22, -18), new Vector2(600, 86), panel);
         Icon(goldPanel, art.gold, new Vector2(58, 0), 54);
         goldText = Text(goldPanel, "Gold", "0", 38, Ochre, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(155, 0), new Vector2(110, 50));
-        Icon(goldPanel, art.wood, new Vector2(240, 0), 54);
-        woodText = Text(goldPanel, "Wood", "0", 38, Sepia, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(337, 0), new Vector2(110, 50));
+        woodText = Text(goldPanel, "Income", "", 30, Ochre, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(305, 0), new Vector2(170, 50));
         Icon(goldPanel, art.food, new Vector2(422, 0), 54);
         foodText = Text(goldPanel, "Food", "0/0", 34, BlueInk, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(520, 0), new Vector2(120, 50));
 
@@ -188,6 +187,7 @@ public class Hud : MonoBehaviour
         noticeText = Text(hudGroup.transform, "Notice", "", 32, RedInk, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -178), new Vector2(1400, 40));
 
         BuildInfoPanel(panel);
+        BuildMinimap(panel);
         BuildCard(panel);
 
         dragBox = Img(hudGroup.transform, "DragBox", new Vector2(0, 0), Vector2.zero, Vector2.zero, Palette.WithAlpha(PaperC, 0.18f));
@@ -206,7 +206,7 @@ public class Hud : MonoBehaviour
         scrim.raycastTarget = false;
         var title = Text(titleGroup.transform, "Name", "Heiliger Aal", 170, Rubric, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 50), new Vector2(1700, 200));
         title.characterSpacing = 2;
-        Text(titleGroup.transform, "Sub", "Gold schürfen · Holz hacken · Truppen ausheben · den Aal holen", 38, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, -60), new Vector2(1500, 50));
+        Text(titleGroup.transform, "Sub", "Minen graben · Mauern ziehen · Truppen marschieren lassen · den Aal holen", 38, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, -60), new Vector2(1500, 50));
         if (art.eel)
         {
             titleEel = Spr(titleGroup.transform, "Aal", art.eel, new Vector2(0.5f, 0.5f), new Vector2(0, -225), new Vector2(1150, 391), Color.white).rectTransform;
@@ -249,7 +249,7 @@ public class Hud : MonoBehaviour
     // ------------------------------------------------------------------ bottom panels
     void BuildInfoPanel(Color panel)
     {
-        infoPanel = Panel(hudGroup.transform, "Info", new Vector2(0.5f, 0), new Vector2(-150, 14), new Vector2(920, 240), panel);
+        infoPanel = Panel(hudGroup.transform, "Info", new Vector2(0.5f, 0), new Vector2(-30, 14), new Vector2(920, 240), panel);
         var portrait = Spr(infoPanel, "Portrait", art.slot, new Vector2(0, 0.5f), new Vector2(128, 0), new Vector2(186, 186), Color.white);
         portrait.raycastTarget = false;
         portraitSlot = portrait;
@@ -264,7 +264,7 @@ public class Hud : MonoBehaviour
         infoStatus.textWrappingMode = TextWrappingModes.Normal;
         infoProgressFill = BarWidget(infoPanel, new Vector2(0, 0), new Vector2(430, 34), new Vector2(360, 18), Palette.Gold);
         infoProgressBack = (Image)infoProgressFill.transform.parent.GetComponent<Image>();
-        for (int i = 0; i < Trainer.MaxQueue; i++)
+        for (int i = 0; i < 1; i++)
         {
             var q = Spr(infoPanel, "Queue", art.slot, new Vector2(0, 0), new Vector2(650 + i * 54, 40), new Vector2(50, 50), Color.white);
             q.raycastTarget = false;
@@ -481,8 +481,7 @@ public class Hud : MonoBehaviour
             single = true; h = u.Health; name = u.displayName; icon = KindColor(u);
             if (u.Def != null) portrait = u.Def.icon;
             sub = "Engländer";
-            if (u is Peasant p) status = p.Status;
-            else status = u.Order == OrderType.Move ? "Marschiert" : u.Order == OrderType.AttackMove ? "Greift an (Marsch)" : u.Order == OrderType.Attack ? "Greift an" : "Bereit";
+            status = u.Order == OrderType.Move ? "Marschiert" : u.Order == OrderType.AttackMove ? "Greift an (Marsch)" : u.Order == OrderType.Attack ? "Greift an" : "Bereit";
             status += $"\nSchaden {u.damage:0} · Reichweite {u.attackRange:0.#}";
         }
         else if (ir != null && ir.Focus != null)
@@ -495,7 +494,7 @@ public class Hud : MonoBehaviour
             var castle = h.GetComponent<Castle>();
             var unit = h.GetComponent<Unit>();
             var tr = h.GetComponent<Trainer>();
-            if (castle) { name = "Haupthaus"; icon = Palette.TeamColor(h.team); portrait = art.castle; status = h.team == Team.Ally ? "Bildet Knechte aus. Hier wird Gold abgeliefert." : "Fällt es, ist der Aal unser."; }
+            if (castle) { name = "Haupthaus"; icon = Palette.TeamColor(h.team); portrait = art.castle; status = h.team == Team.Ally ? $"Bringt {GameLoop.Instance.castleIncome} Gold alle {GameLoop.Instance.incomeInterval:0} s. Fällt es, ist alles verloren." : "Fällt es, ist der Aal unser."; }
             else if (b && b.Def != null)
             {
                 name = b.Def.name; icon = b.Def.iconColor; portrait = b.Def.icon;
@@ -505,27 +504,33 @@ public class Hud : MonoBehaviour
                     infoProgressBack.gameObject.SetActive(true);
                     SetFill(infoProgressFill, b.Progress);
                 }
-                else if (b.IsMine) status = b.Deposit ? $"Gold im Berg: {b.Deposit.amount}" : "";
-                else if (b.IsLumberHut) status = "Hier wird Holz abgeliefert.";
+                else if (b.IsMine)
+                {
+                    var gl = GameLoop.Instance;
+                    bool vein = b.Deposit && !b.Deposit.Empty;
+                    status = $"Gräbt {(vein ? gl.mineIncome * 2 : gl.mineIncome)} Gold alle {gl.incomeInterval:0} s." + (vein ? $"\nGoldader, noch im Berg: {b.Deposit.amount}" : "");
+                }
                 else status = b.Def.blurb;
             }
-            else if (unit) { name = unit.displayName; icon = KindColor(unit); if (unit.Def != null) portrait = unit.Def.icon; status = h.team == Team.Ally ? "" : "Ein Feind."; }
+            else if (unit)
+            {
+                name = unit.displayName; icon = KindColor(unit); if (unit.Def != null) portrait = unit.Def.icon;
+                status = (unit.Order == OrderType.Attack || unit.Target ? "Kämpft" : "Marschiert auf die " + (h.team == Team.Ally ? "Franzosen" : "Engländer"))
+                         + $"\nSchaden {unit.damage:0} · Reichweite {unit.attackRange:0.#}";
+            }
             else if (h.GetComponent<Tower>()) { name = "Wehrturm"; icon = Palette.Stone; status = "Nur Katapulte richten hier wirklich etwas aus."; }
             if (tr != null && h.team == Team.Ally && (b == null || !b.UnderConstruction))
             {
-                for (int i = 0; i < tr.Queue.Count && i < queueIcons.Count; i++)
+                var next = tr.Unit;
+                if (next != null && queueIcons.Count > 0)
                 {
-                    queueIcons[i].gameObject.SetActive(true);
-                    var qs = tr.Queue[i].icon;
-                    queuePics[i].sprite = qs ? qs : white;
-                    queuePics[i].color = qs ? Color.white : tr.Queue[i].iconColor;
-                    queueLabels[i].text = qs ? "" : Initials(tr.Queue[i].name);
-                }
-                if (tr.Queue.Count > 0)
-                {
+                    queueIcons[0].gameObject.SetActive(true);
+                    queuePics[0].sprite = next.icon ? next.icon : white;
+                    queuePics[0].color = next.icon ? Color.white : next.iconColor;
+                    queueLabels[0].text = next.icon ? "" : Initials(next.name);
                     infoProgressBack.gameObject.SetActive(true);
                     SetFill(infoProgressFill, tr.Progress);
-                    status = tr.Blocked ? "Zu viele Einheiten! Ausbildung wartet." : $"Bildet aus: {tr.Queue[0].name}";
+                    status = tr.Blocked ? "Truppenlimit erreicht. Wartet." : $"Schickt alle {tr.Interval:0} s: {next.name}\nNächster in {Mathf.CeilToInt(tr.SecondsLeft)} s";
                 }
             }
         }
@@ -533,7 +538,7 @@ public class Hud : MonoBehaviour
         {
             single = true; name = "Goldvorkommen"; icon = Palette.Gold; sub = "Neutral"; portrait = art.deposit;
             var d = ir.Deposit;
-            status = $"Gold: {d.amount}\n" + (d.Mine ? (d.Mine.Team == Team.Ally ? "Unsere Mine steht hier." : "Die Franzosen schürfen hier.") : "Ein Knecht kann hier eine Goldmine bauen.");
+            status = $"Gold: {d.amount}\n" + (d.Mine ? (d.Mine.Team == Team.Ally ? "Unsere Mine steht hier." : "Die Franzosen schürfen hier.") : "Eine Goldmine hier gräbt doppelt so viel.");
         }
         SetSingle(single);
         if (!single) return;
@@ -620,11 +625,10 @@ public class Hud : MonoBehaviour
         var loop = GameLoop.Instance;
         if (loop == null) return;
 
-        int g = loop.Gold(Team.Ally), w = loop.Wood(Team.Ally);
+        int g = loop.Gold(Team.Ally);
         goldShown = Mathf.MoveTowards(goldShown, g, Mathf.Max(30f, Mathf.Abs(g - goldShown) * 6f) * Time.unscaledDeltaTime);
-        woodShown = Mathf.MoveTowards(woodShown, w, Mathf.Max(30f, Mathf.Abs(w - woodShown) * 6f) * Time.unscaledDeltaTime);
         goldText.text = Mathf.RoundToInt(goldShown).ToString();
-        woodText.text = Mathf.RoundToInt(woodShown).ToString();
+        woodText.text = $"+{loop.Income(Team.Ally):0.#}/s";
         int units = loop.UnitCount(Team.Ally);
         foodText.text = $"{units}/{loop.maxUnitsPerTeam}";
         foodText.color = units >= loop.maxUnitsPerTeam ? RedInk : BlueInk;
@@ -657,6 +661,7 @@ public class Hud : MonoBehaviour
         if (hudGroup.alpha > 0.5f)
         {
             UpdateBottom(loop);
+            UpdateMinimap();
             hintText.text = ir != null && ir.ModeHint != null ? ir.ModeHint : "";
             hintText.color = Rubric;
             bool drag = ir != null && ir.Dragging;
@@ -1058,5 +1063,145 @@ public class Hud : MonoBehaviour
         var s = go.GetComponent<Slider>();
         s.value = value;
         s.onValueChanged.AddListener(v => onChange(v));
+    }
+
+    // ------------------------------------------------------------------ minimap
+    // Bottom left, Warcraft style: the painted field with a dot for every unit,
+    // a square for every building, gold veins and the camera's view. Left click
+    // or drag jumps there; right click orders the selection (or sets the rally
+    // point of a selected building).
+    RectTransform miniMap, miniDots;
+    readonly List<Image> miniPool = new List<Image>();
+    readonly Image[] miniView = new Image[4];
+    int miniUsed;
+
+    void BuildMinimap(Color panel)
+    {
+        if (art.minimap == null || mapRect.z <= mapRect.x) return;
+        const float w = 420f;
+        float h = Mathf.Round(w * (mapRect.w - mapRect.y) / (mapRect.z - mapRect.x));
+        var frame = Panel(hudGroup.transform, "Minimap", new Vector2(0, 0), new Vector2(14, 14), new Vector2(w + 28, h + 28), panel);
+        var map = Spr(frame, "Map", art.minimap, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(w, h), Color.white);
+        map.raycastTarget = true;
+        miniMap = map.rectTransform;
+        map.gameObject.AddComponent<MinimapInput>().hud = this;
+        var dots = new GameObject("Dots", typeof(RectTransform));
+        miniDots = (RectTransform)dots.transform;
+        miniDots.SetParent(miniMap, false);
+        miniDots.anchorMin = miniDots.anchorMax = Vector2.zero;
+        miniDots.pivot = Vector2.zero;
+        miniDots.sizeDelta = new Vector2(w, h);
+        for (int i = 0; i < 4; i++)
+        {
+            miniView[i] = Img(miniMap, "View", Vector2.zero, Vector2.zero, new Vector2(10, 2), Palette.WithAlpha(PaperC, 0.95f));
+            miniView[i].rectTransform.pivot = new Vector2(0f, 0.5f);
+            miniView[i].raycastTarget = false;
+        }
+    }
+
+    Vector2 MiniPos(Vector3 world)
+    {
+        var size = miniMap.rect.size;
+        return new Vector2((world.x - mapRect.x) / (mapRect.z - mapRect.x) * size.x, (world.z - mapRect.y) / (mapRect.w - mapRect.y) * size.y);
+    }
+
+    public Vector3 MiniToWorld(Vector2 local01) =>
+        new Vector3(Mathf.Lerp(mapRect.x, mapRect.z, local01.x), 0f, Mathf.Lerp(mapRect.y, mapRect.w, local01.y));
+
+    void MiniDot(Vector3 world, float size, Color c, float angle = 0f)
+    {
+        if (miniUsed >= miniPool.Count)
+        {
+            var img = Img(miniDots, "Dot", Vector2.zero, Vector2.zero, new Vector2(4, 4), Color.white);
+            img.raycastTarget = false;
+            miniPool.Add(img);
+        }
+        var d = miniPool[miniUsed++];
+        d.enabled = true;
+        d.color = c;
+        var rt = d.rectTransform;
+        rt.anchoredPosition = MiniPos(world);
+        rt.sizeDelta = new Vector2(size, size);
+        rt.localRotation = Quaternion.Euler(0f, 0f, angle);
+    }
+
+    void UpdateMinimap()
+    {
+        if (miniMap == null) return;
+        miniUsed = 0;
+        foreach (var d in GoldDeposit.All)
+            if (d && !d.Empty) MiniDot(d.transform.position, 10f, Ochre, 45f);
+        // structures under units, ink rim round each building
+        foreach (var h in Health.All)
+        {
+            if (h.IsDead || !h.isActiveAndEnabled || !h.isStructure) continue;
+            float s = h.radius >= 4f ? 18f : 10f;
+            MiniDot(h.transform.position, s + 3f, InkC);
+            MiniDot(h.transform.position, s, h.team == Team.Ally ? Palette.Ally : Palette.Enemy);
+        }
+        var ir = InputRouter.Instance;
+        foreach (var h in Health.All)
+        {
+            if (h.IsDead || !h.isActiveAndEnabled || h.isStructure) continue;
+            bool sel = ir != null && h.TryGetComponent<Unit>(out var u) && ir.Units.Contains(u);
+            MiniDot(h.transform.position, sel ? 7f : 5f, sel ? PaperC : h.team == Team.Ally ? BlueInk : RedInk);
+        }
+        for (int i = miniUsed; i < miniPool.Count; i++) miniPool[i].enabled = false;
+
+        // the camera's view as a paper-white outline
+        var cam = worldCamera ? worldCamera : Camera.main;
+        if (cam == null) return;
+        var ground = new Plane(Vector3.up, Vector3.zero);
+        var corners = new Vector2[4];
+        var screen = new[] { new Vector2(0, 0), new Vector2(Screen.width, 0), new Vector2(Screen.width, Screen.height), new Vector2(0, Screen.height) };
+        var size = miniMap.rect.size;
+        for (int i = 0; i < 4; i++)
+        {
+            var ray = cam.ScreenPointToRay(screen[i]);
+            Vector3 hit = ground.Raycast(ray, out float t) && t < 500f ? ray.GetPoint(t) : ray.origin + Vector3.ProjectOnPlane(ray.direction, Vector3.up).normalized * 200f;
+            var m = MiniPos(hit);
+            corners[i] = new Vector2(Mathf.Clamp(m.x, 0f, size.x), Mathf.Clamp(m.y, 0f, size.y));
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            Vector2 a = corners[i], b = corners[(i + 1) % 4], d = b - a;
+            var rt = miniView[i].rectTransform;
+            rt.anchoredPosition = a;
+            rt.sizeDelta = new Vector2(d.magnitude, 2f);
+            rt.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+        }
+    }
+}
+
+// Clicks on the minimap: left jumps the camera (drag to scroll), right orders.
+public class MinimapInput : MonoBehaviour, IPointerDownHandler, IDragHandler
+{
+    public Hud hud;
+
+    bool World(PointerEventData e, out Vector3 world)
+    {
+        world = default;
+        var rt = (RectTransform)transform;
+        if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rt, e.position, e.pressEventCamera, out var local)) return false;
+        var r = rt.rect;
+        var n = new Vector2(Mathf.Clamp01((local.x - r.xMin) / r.width), Mathf.Clamp01((local.y - r.yMin) / r.height));
+        world = hud.MiniToWorld(n);
+        return true;
+    }
+
+    public void OnPointerDown(PointerEventData e)
+    {
+        if (!World(e, out var w)) return;
+        var ir = InputRouter.Instance;
+        if (e.button == PointerEventData.InputButton.Right) { ir?.MinimapOrder(w); return; }
+        if (e.button != PointerEventData.InputButton.Left) return;
+        if (ir != null && ir.MinimapClick(w)) return;
+        RtsCamera.Instance?.JumpTo(w);
+    }
+
+    public void OnDrag(PointerEventData e)
+    {
+        if (e.button != PointerEventData.InputButton.Left || !World(e, out var w)) return;
+        RtsCamera.Instance?.JumpTo(w);
     }
 }

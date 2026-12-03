@@ -2,9 +2,9 @@ using System.Collections;
 using UnityEngine;
 using UnityEngine.AI;
 
-// A building put up by Knechte. Starts as a construction site that grows (and
-// gains hit points) while Knechte work on it; then it trains units (Trainer),
-// is a Goldmine on a vein, or a Holzhütte where wood is delivered.
+// A building on the chessboard. Starts as a construction site that grows (and
+// gains hit points) by itself; then it sends out units (Trainer), digs gold
+// (Goldmine on a vein), shoots (Wachturm) or just stands in the way (Mauer, Tor).
 [RequireComponent(typeof(Health))]
 public class Building : MonoBehaviour
 {
@@ -20,7 +20,13 @@ public class Building : MonoBehaviour
     public bool UnderConstruction { get; private set; }
     public float Progress { get; private set; }
     public bool IsMine => Def != null && Def.kind == BuildingKind.Mine;
-    public bool IsLumberHut => Def != null && Def.kind == BuildingKind.LumberHut;
+
+    public static readonly System.Collections.Generic.List<Building> All = new System.Collections.Generic.List<Building>();
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetAll() => All.Clear();
+    void OnEnable() => All.Add(this);
+    void OnDisable() => All.Remove(this);
+    public bool IsWall => Def != null && Def.kind == BuildingKind.Wall;
     public bool Ready => !UnderConstruction && !Health.IsDead;
 
     const float StartFraction = 0.1f;
@@ -31,6 +37,45 @@ public class Building : MonoBehaviour
         Health = GetComponent<Health>();
         Trainer = GetComponent<Trainer>();
         Health.Died += _ => StartCoroutine(Collapse());
+    }
+
+    // Pays, clears a wall piece a gate or tower goes into, and puts up the site.
+    public static Building Construct(BuildingDef def, Team team, Placement.Spot spot)
+    {
+        var loop = GameLoop.Instance;
+        if (loop == null || !loop.TrySpend(team, def.gold, def.wood)) return null;
+        if (spot.replaces)
+        {
+            BuildGrid.Release(spot.replaces);
+            Destroy(spot.replaces.gameObject);
+        }
+        bool joined = def.kind == BuildingKind.Wall || def.kind == BuildingKind.Gate; // WallPiece lines these up itself
+        var b = Instantiate(def.template, spot.center, joined ? Quaternion.identity : FacingAt(spot.center));
+        b.gameObject.SetActive(true);
+        b.Init(team, def, spot.deposit, constructed: false);
+        BuildGrid.Occupy(b, spot.min, spot.cells);
+        return b;
+    }
+
+    // Doors face the road.
+    public static Quaternion FacingAt(Vector3 p)
+    {
+        if (Mathf.Abs(p.z) > 3f) return Quaternion.LookRotation(new Vector3(0f, 0f, -Mathf.Sign(p.z)));
+        return Quaternion.LookRotation(new Vector3(-Mathf.Sign(p.x == 0f ? 1f : p.x), 0f, 0f));
+    }
+
+    void Update()
+    {
+        if (UnderConstruction && GameLoop.Instance && GameLoop.Instance.State == RunState.Running) Work(Time.deltaTime);
+    }
+
+    // Torn down by its owner: half the price back (three quarters while still a site).
+    public void Demolish()
+    {
+        if (Health.IsDead) return;
+        float back = UnderConstruction ? 0.75f : 0.5f;
+        GameLoop.Instance?.Add(Team, Mathf.RoundToInt(Def.gold * back), Mathf.RoundToInt(Def.wood * back));
+        Health.TakeDamage(Health.Current + 1f, siege: true);
     }
 
     // A new construction site (constructed = false) or a finished building.
@@ -50,7 +95,7 @@ public class Building : MonoBehaviour
         Sfx.PlayAt("build", transform.position, 0.6f);
     }
 
-    // One Knecht working for dt seconds.
+    // Construction going on for dt seconds.
     public void Work(float dt)
     {
         if (!UnderConstruction || Health.IsDead) return;
@@ -58,7 +103,7 @@ public class Building : MonoBehaviour
         Progress = Mathf.Min(1f, Progress + step);
         Health.Heal(Health.max * (1f - StartFraction) * step);
         ApplyVisual();
-        if (Time.time - lastWork > 0.6f)
+        if (Time.time - lastWork > 0.9f && Def.kind != BuildingKind.Wall)
         {
             lastWork = Time.time;
             Sfx.PlayAt("thunk", transform.position, 0.25f, 0.2f);
@@ -75,7 +120,7 @@ public class Building : MonoBehaviour
         Fx.Instance?.GoldRing(transform.position);
         Sfx.PlayAt("fanfare", transform.position, Team == Team.Ally ? 0.35f : 0.15f, 0f);
         GameLoop.Instance?.OnBuilt(Team);
-        if (Team == Team.Ally) Hud.Instance?.Notice($"{Def.name} ist fertig", Palette.Gold);
+        if (Team == Team.Ally && Def.kind != BuildingKind.Wall) Hud.Instance?.Notice($"{Def.name} ist fertig", Palette.Gold);
         StartCoroutine(Pop());
     }
 
@@ -122,12 +167,13 @@ public class Building : MonoBehaviour
 
     public void DoorPop() => StartCoroutine(Pop());
 
-    // Where Knechte and new units come out.
+    // Where new units come out.
     public Vector3 DoorPosition => door ? door.position : transform.position + transform.forward * (Health.radius + 0.6f);
 
     IEnumerator Collapse()
     {
         if (Deposit) Deposit.Attach(null);
+        BuildGrid.Release(this);
         Fx.Instance?.Dust(transform.position, 3f);
         Fx.Instance?.Burst(transform.position + Vector3.up * 2f, Palette.Stone, 30, 5f, 0.4f);
         Fx.Instance?.Shake(UnderConstruction ? 0.4f : 1.2f);
