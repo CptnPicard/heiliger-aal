@@ -881,41 +881,85 @@ public static class BuildGame
         PaperArt.Card(h, sp, Vector3.zero, new Vector2(0.5f, 0.5f)).transform.localScale = new Vector3(size.x, size.y, 1f);
     }
 
-    const float WallT = 0.9f;     // between the two sheets
-    const float WalkY = 1.6f;     // walkway height: the top of the strip's brickwork
-    const float PostW = 1.36f, PostLidY = 2.5f;
+    const float WallT = 0.9f;     // a gate: between its two arched sheets
 
     static Quaternion Facing(Vector3 outward) => Quaternion.LookRotation(-outward, Vector3.up);
 
-    // one square of wall, built like a paper model: a little folded tower where
-    // the wall turns or ends; arms to the neighbours (WallPiece shows them), each
-    // two upright sheets with battlements cut into their top, and a walkway
+    // A cut-out standing up in `parent` (which must not turn), leaning back like
+    // every other cut-out; its foot at `pos`.
+    static Transform Upright(Transform parent, Transform root, string name, Vector3 pos)
+    {
+        var t = new GameObject(name).transform;
+        t.SetParent(parent, false);
+        t.localPosition = pos;
+        t.localRotation = PaperFacing.Facing;
+        t.gameObject.AddComponent<PaperFacing>().root = root;
+        return t;
+    }
+
+    // The wooden strut behind an upright at `foot` (in the same parent): from
+    // `attach` up the back of the sheet down to the ground `reach` behind it,
+    // standing on a little crossbar.
+    static GameObject Strut(Transform parent, Vector3 foot, float attach, float reach)
+    {
+        var stand = new GameObject("Stand").transform;
+        stand.SetParent(parent, false);
+        parent = stand;
+        float lean = PaperFacing.Lean * Mathf.Deg2Rad;
+        var top = foot + new Vector3(0f, attach * Mathf.Cos(lean), attach * Mathf.Sin(lean) + 0.03f);
+        var bottom = foot + new Vector3(0f, 0f, reach);
+        var along = top - bottom;
+        var upSide = new Vector3(0f, -along.normalized.z, along.normalized.y); // the face the camera sees
+        var h = new GameObject("Strut").transform;
+        h.SetParent(parent, false);
+        h.localPosition = (top + bottom) * 0.5f;
+        h.localRotation = Quaternion.LookRotation(-upSide, along);
+        PaperArt.Card(h, PaperArt.WallStrut(), Vector3.zero, new Vector2(0.5f, 0.5f)).transform.localScale = new Vector3(0.14f, along.magnitude, 1f);
+        Lid(parent, PaperArt.WallFoot(), bottom + new Vector3(0f, 0.015f, 0f), new Vector2(0.62f, 0.15f));
+        return stand.gameObject;
+    }
+
+    const float StrutAttach = 1.25f, StrutReach = 2.4f;
+
+    // one square of wall, as flat cut-outs on wooden struts: a little flat
+    // tower where the wall turns or ends; arms to the neighbours (WallPiece
+    // shows them). An arm across the screen is one strip with battlements; an
+    // arm into the screen is a row of narrow flats one behind the other.
     static Building WallTemplate(Transform templates)
     {
         var arms = new Transform[4];
-        GameObject post = null;
+        GameObject post = null, postStrut = null;
         var b = BuildingTemplate(templates, "Mauer", v =>
         {
+            var root = v.parent;
             var strip = PaperArt.WallStrip();
-            var walk = PaperArt.WallWalk();
-            var postSp = PaperArt.WallPost();
-            var lid = PaperArt.WallLid();
+            var flat = PaperArt.WallFlat();
             var p = new GameObject("Post").transform;
             p.SetParent(v, false);
-            foreach (var d in new[] { Vector3.right, Vector3.forward, Vector3.left, Vector3.back })
-                Sheet(p, postSp, d * PostW * 0.5f, Facing(d));
-            Lid(p, lid, new Vector3(0, PostLidY, 0), new Vector2(PostW, PostW));
+            var pf = new Vector3(0f, 0f, -0.12f); // in front of the strips it joins
+            PaperArt.Card(Upright(p, root, "Tower", pf), PaperArt.WallPost(), Vector3.zero, new Vector2(0.5f, 0.01f));
+            postStrut = Strut(p, pf, 1.7f, StrutReach);
             post = p.gameObject;
-            var dirs = new[] { Vector3.right, Vector3.forward, Vector3.left, Vector3.back };
             for (int i = 0; i < 4; i++)
             {
                 var arm = new GameObject("Arm" + i).transform;
                 arm.SetParent(v, false);
-                // the arm's own x runs out to the neighbour, its z across the wall
-                arm.localRotation = Quaternion.LookRotation(Vector3.Cross(dirs[i], Vector3.up), Vector3.up);
-                foreach (var side in new[] { -1f, 1f })
-                    Sheet(arm, strip, new Vector3(1.5f, 0f, side * WallT * 0.5f), Facing(new Vector3(0, 0, side)));
-                Lid(arm, walk, new Vector3(1.5f, WalkY, 0f), new Vector2(3.06f, WallT));
+                if (i % 2 == 0)
+                {
+                    // across: one strip from the middle of this square out to the
+                    // next (WallPiece shortens it in x towards a gate or tower)
+                    float sx = i == 0 ? 1f : -1f;
+                    PaperArt.Card(Upright(arm, root, "Strip", Vector3.zero), strip, Vector3.zero, new Vector2(i == 0 ? 0f : 1f, 0.01f), 3f / strip.w);
+                    Strut(arm, new Vector3(sx * 1.5f, 0f, 0f), StrutAttach, StrutReach);
+                }
+                else
+                {
+                    // into the screen: flats every 0.75 m (WallPiece pulls them
+                    // in towards a gate or tower); +z also stands one in the middle
+                    float sz = i == 1 ? 1f : -1f;
+                    foreach (var d in i == 1 ? new[] { 0f, 0.75f, 1.5f, 2.25f } : new[] { 0.75f, 1.5f, 2.25f })
+                        PaperArt.Card(Upright(arm, root, "Flat", new Vector3(0f, 0f, sz * d)), flat, Vector3.zero, new Vector2(0.5f, 0.01f));
+                }
                 arm.gameObject.SetActive(false);
                 arms[i] = arm;
             }
@@ -924,6 +968,7 @@ public static class BuildGame
         var wp = b.gameObject.AddComponent<WallPiece>();
         wp.arms = arms;
         wp.post = post;
+        wp.postStrut = postStrut;
         return b;
     }
 
