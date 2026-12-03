@@ -12,7 +12,7 @@ using UnityEngine.UI;
 public class HudArt
 {
     public Sprite panel, slot, highlight, bar, barFill, button, badge, bubble, banner, eel;
-    public Sprite attack, stop, work, cancel, gold, wood, food, castle, deposit;
+    public Sprite attack, stop, work, cancel, rally, gold, wood, food, castle, deposit;
 }
 
 // The game shell and HUD, built in code with uGUI + TextMeshPro, palette-styled.
@@ -25,6 +25,8 @@ public class Hud : MonoBehaviour
     public Camera worldCamera;
     public HudArt art = new HudArt();
     public Font paperFont; // IM FELL English (OFL), set by the scene builder
+    public Texture2D cursor; // a little paper pointing finger
+    public Vector2 cursorHotspot;
 
     // the printed-paper look: ink on cream, red rubric headings, dark ochre gold
     public static readonly Color InkC = new Color(0.141f, 0.098f, 0.059f);
@@ -116,6 +118,7 @@ public class Hud : MonoBehaviour
 
     void Start()
     {
+        if (cursor) Cursor.SetCursor(cursor, cursorHotspot, CursorMode.Auto);
         var loop = GameLoop.Instance;
         loop.StateChanged += OnState;
         goldShown = loop.Gold(Team.Ally);
@@ -734,8 +737,9 @@ public class Hud : MonoBehaviour
     }
 
     // One bar over everything alive that can be hit: English blue, French red.
-    // Units show theirs when hurt or selected (with a green frame), buildings
-    // always. A pale trail drains after a hit, a tick marks every 25 HP on units.
+    // Units and buildings show theirs only when hurt or selected (red-pencil frame);
+    // a building site, whose hit points are still growing, only when selected.
+    // A pale trail drains after a hit, a tick marks every 25 HP on units.
     void UpdateHealthBars()
     {
         var loop = GameLoop.Instance;
@@ -756,7 +760,7 @@ public class Hud : MonoBehaviour
         {
             if (h.IsDead) continue;
             bool selected = selectedSet.Contains(h);
-            if (!h.isStructure && !selected && h.Fraction >= 0.999f) continue;
+            if (!selected && (h.Fraction >= 0.999f || (h.isStructure && h.TryGetComponent<Building>(out var site) && site.UnderConstruction))) continue;
             bool isCastle = h.isStructure && h.radius >= 4f;
             if (!hpBars.TryGetValue(h, out var b)) { b = hpBarPool.Count > 0 ? hpBarPool.Pop() : NewHpBar(); hpBars[h] = b; b.trail01 = h.Fraction; SetupTicks(b, h); }
             b.seen = barFrame;

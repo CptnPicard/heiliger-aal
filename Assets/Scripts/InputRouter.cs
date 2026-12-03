@@ -33,6 +33,7 @@ public class InputRouter : MonoBehaviour
     public Camera cam;
     public LayerMask clickMask = ~0;
     public Material ghostMaterial;
+    public GameObject rallyFlag; // a paper flag standee, shown at the selected building's rally point
 
     public static InputRouter Instance { get; private set; }
 
@@ -48,7 +49,7 @@ public class InputRouter : MonoBehaviour
     static readonly Key[] SlotKeys = { Key.Q, Key.W, Key.E, Key.R, Key.A, Key.S, Key.D, Key.F, Key.Z, Key.X, Key.C, Key.V };
     static readonly Key[] DigitKeys = { Key.Digit1, Key.Digit2, Key.Digit3, Key.Digit4, Key.Digit5, Key.Digit6, Key.Digit7, Key.Digit8, Key.Digit9 };
 
-    enum Mode { None, AttackMove, Place }
+    enum Mode { None, AttackMove, Place, Rally }
     Mode mode;
     BuildingDef placeDef;
     readonly Dictionary<BuildingDef, GameObject> ghosts = new Dictionary<BuildingDef, GameObject>();
@@ -66,7 +67,8 @@ public class InputRouter : MonoBehaviour
 
     Material lineMat;
     readonly List<LineRenderer> rings = new List<LineRenderer>();
-    LineRenderer footprint, rallyRing;
+    LineRenderer footprint, rallyRing, rallyLine;
+    GameObject rallyFlagInst;
     int ringsUsed;
 
     public static string KeyLabel(int slot)
@@ -125,6 +127,7 @@ public class InputRouter : MonoBehaviour
                 break;
         }
         if (loop.State != RunState.Running && mode != Mode.None) SetMode(Mode.None);
+        if (loop.State != RunState.Running) SetHover(null);
         DrawIndicators(loop.State == RunState.Running || loop.State == RunState.Paused);
     }
 
@@ -272,6 +275,7 @@ public class InputRouter : MonoBehaviour
         bool shift = ShiftHeld(kb);
 
         if (mode == Mode.Place) UpdateGhost(mp, overUI);
+        UpdateHover(mp, overUI);
 
         // ---- order: right click, two-finger tap, Ctrl/Cmd + click ----
         bool orderClick = mouse.rightButton.wasPressedThisFrame || (ctrl && mouse.leftButton.wasPressedThisFrame);
@@ -289,6 +293,7 @@ public class InputRouter : MonoBehaviour
         {
             if (mode == Mode.Place) { TryPlace(mp, shift); return; }
             if (mode == Mode.AttackMove) { AttackMoveAt(mp); if (!shift) SetMode(Mode.None); return; }
+            if (mode == Mode.Rally) { SetRallyAt(mp); SetMode(Mode.None); return; }
             pressed = true;
             pressPos = mp;
         }
@@ -381,13 +386,7 @@ public class InputRouter : MonoBehaviour
         if (Units.Count == 0)
         {
             // a selected building of ours: set its rally point
-            var tr = Focus ? Focus.GetComponent<Trainer>() : null;
-            if (tr && Focus.team == Team.Ally)
-            {
-                tr.SetRally(ground);
-                Fx.Instance?.MarkClick(ground);
-                Sfx.Play("click", 0.5f, 0f);
-            }
+            SetRallyAt(mp);
             return;
         }
 
@@ -528,7 +527,8 @@ public class InputRouter : MonoBehaviour
             if (ghost) ghost.SetActive(false);
             ghost = null;
         }
-        ModeHint = m == Mode.AttackMove ? "ANGRIFF: KLICK AUF ZIEL ODER BODEN · RECHTSKLICK/ESC: ABBRECHEN"
+        ModeHint = m == Mode.Rally ? "SAMMELPUNKT: KLICK AUF BODEN, MINE, BAUM ODER FEIND · RECHTSKLICK/ESC: ABBRECHEN"
+                 : m == Mode.AttackMove ? "ANGRIFF: KLICK AUF ZIEL ODER BODEN · RECHTSKLICK/ESC: ABBRECHEN"
                  : m == Mode.Place ? "BAUEN: KLICK ZUM PLATZIEREN · SHIFT: MEHRERE · RECHTSKLICK/ESC: ABBRECHEN"
                  : null;
     }
@@ -590,6 +590,9 @@ public class InputRouter : MonoBehaviour
             if (tr.Queue.Count > 0 && tr.Queue[0] == def) c.progress = tr.Progress;
             Card[i] = c;
         }
+        var rally = Cmd(8, "Sammelpunkt", "Wohin neue Einheiten laufen. Auf eine Mine oder einen Baum gesetzt, gehen neue Knechte gleich an die Arbeit. Auch: Rechtsklick.", Palette.Ally, () => SetMode(Mode.Rally), sprite: ArtOr(a => a.rally));
+        rally.active = mode == Mode.Rally;
+        Card[8] = rally;
         if (tr.Queue.Count > 0)
             Card[11] = Cmd(11, "Abbrechen", "Die zuletzt bestellte Einheit abbestellen (volle Erstattung).", Palette.Stone, tr.CancelLast, sprite: ArtOr(a => a.cancel));
     }
@@ -727,7 +730,20 @@ public class InputRouter : MonoBehaviour
         var src = Fx.Instance.clickMarker.GetChild(0).GetComponent<Renderer>();
         lineMat = new Material(src.sharedMaterial) { mainTexture = null, color = Color.white };
         footprint = Circle("Footprint", lineMat, Color.white, 0.12f);
-        rallyRing = Circle("Rally", lineMat, Palette.Gold, 0.1f);
+        rallyRing = Circle("Rally", lineMat, Hud.BlueInk, 0.08f);
+        var lineGo = new GameObject("RallyLine");
+        rallyLine = lineGo.AddComponent<LineRenderer>();
+        rallyLine.sharedMaterial = lineMat;
+        rallyLine.useWorldSpace = true;
+        rallyLine.positionCount = 2;
+        rallyLine.widthMultiplier = 0.07f;
+        rallyLine.startColor = Palette.WithAlpha(Hud.BlueInk, 0.25f);
+        rallyLine.endColor = Palette.WithAlpha(Hud.BlueInk, 0.9f);
+        rallyLine.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        rallyLine.alignment = LineAlignment.TransformZ;
+        lineGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+        lineGo.SetActive(false);
+        if (rallyFlag) { rallyFlagInst = Instantiate(rallyFlag); rallyFlagInst.name = "RallyFlag"; rallyFlagInst.SetActive(false); }
     }
 
     static LineRenderer Circle(string name, Material mat, Color c, float width)
@@ -794,8 +810,94 @@ public class InputRouter : MonoBehaviour
         }
 
         var tr = show && Focus && Focus.team == Team.Ally ? Focus.GetComponent<Trainer>() : null;
-        bool rally = tr && tr.Rally.HasValue;
+        var rp = tr ? tr.RallyPoint : null;
+        bool rally = rp.HasValue;
         rallyRing.gameObject.SetActive(rally);
-        if (rally) SetCircle(rallyRing, tr.Rally.Value + Vector3.up * 0.08f, 0.6f + 0.1f * Mathf.Sin(Time.unscaledTime * 6f));
+        rallyLine.gameObject.SetActive(rally);
+        if (rallyFlagInst) rallyFlagInst.SetActive(rally);
+        if (rally)
+        {
+            var at = rp.Value;
+            SetCircle(rallyRing, at + Vector3.up * 0.08f, 0.6f + 0.1f * Mathf.Sin(Time.unscaledTime * 6f));
+            var from = tr.door ? tr.door.position : tr.transform.position;
+            rallyLine.SetPosition(0, new Vector3(from.x, 0.09f, from.z));
+            rallyLine.SetPosition(1, new Vector3(at.x, 0.09f, at.z));
+            if (rallyFlagInst)
+            {
+                rallyFlagInst.transform.position = new Vector3(at.x, 0f, at.z);
+                rallyFlagInst.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Sin(Time.unscaledTime * 3f) * 3f);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ rally points
+    // On a mine, a gold deposit with our mine, a tree or an enemy the rally point
+    // sticks to it; anywhere else it is a spot on the ground.
+    void SetRallyAt(Vector2 mp)
+    {
+        var tr = Focus ? Focus.GetComponent<Trainer>() : null;
+        if (tr == null || Focus.team != Team.Ally || !Ground(mp, out var ground)) return;
+        Component target = null;
+        var enemy = PickHealth(mp, h => h.team == Team.Enemy);
+        var own = PickHealth(mp, h => h.team == Team.Ally && h.isStructure);
+        var ownB = own ? own.GetComponent<Building>() : null;
+        if (enemy) target = enemy;
+        else if (ownB && ownB.IsMine) target = ownB;
+        else
+        {
+            var dep = PickDeposit(mp);
+            if (dep && dep.Mine && dep.Mine.Team == Team.Ally) target = dep.Mine;
+            else if (dep) target = dep;
+            else if (!own) { var tree = PickTree(mp); if (tree) target = tree; }
+        }
+        Vector3 at = target ? target.transform.position : ground;
+        if (!target && NavMesh.SamplePosition(ground, out var nav, 3f, NavMesh.AllAreas)) at = nav.position;
+        tr.SetRally(at, target);
+        Fx.Instance?.MarkClick(at);
+        Sfx.Play("click", 0.5f, 0f);
+    }
+
+    // ------------------------------------------------------------------ hover
+    // Warcraft-style: whatever the pointer is over lights up a little: units,
+    // buildings, gold veins, and trees when Knechte are selected.
+    Component hover;
+    readonly List<Renderer> hoverRenderers = new List<Renderer>();
+    MaterialPropertyBlock hoverBlock;
+
+    void UpdateHover(Vector2 mp, bool overUI)
+    {
+        Component t = null;
+        if (!overUI && mode != Mode.Place && !Dragging)
+        {
+            var h = PickHealth(mp, null);
+            if (h) t = h;
+            else
+            {
+                var d = PickDeposit(mp);
+                if (d) t = d.Mine ? (Component)d.Mine : d;
+                else if (HasPeasant() || mode == Mode.Rally) { var tree = PickTree(mp); if (tree) t = tree; }
+            }
+        }
+        SetHover(t);
+        if (hover == null) return;
+        hoverBlock ??= new MaterialPropertyBlock();
+        float k = 1.22f + 0.07f * Mathf.Sin(Time.unscaledTime * 7f);
+        hoverBlock.SetColor("_BaseColor", new Color(k, k * 0.97f, k * 0.86f, 1f));
+        foreach (var r in hoverRenderers) if (r) r.SetPropertyBlock(hoverBlock);
+    }
+
+    void SetHover(Component t)
+    {
+        if (t == hover) return;
+        foreach (var r in hoverRenderers) if (r) r.SetPropertyBlock(null);
+        hoverRenderers.Clear();
+        hover = t;
+        if (t == null) return;
+        foreach (var r in t.GetComponentsInChildren<Renderer>())
+        {
+            if (r is ParticleSystemRenderer || r is LineRenderer || !r.enabled) continue;
+            var m = r.sharedMaterial;
+            if (m && m.HasProperty("_BaseColor")) hoverRenderers.Add(r);
+        }
     }
 }

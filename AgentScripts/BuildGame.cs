@@ -164,10 +164,19 @@ public static class BuildGame
         hud.worldCamera = Camera.main;
         hud.art = hudArt;
         hud.paperFont = AssetDatabase.LoadAssetAtPath<Font>("Assets/Art/Fonts/IMFellEnglish.ttf");
+        hud.cursor = PaperCursor(out hud.cursorHotspot);
         var input = game.AddComponent<InputRouter>();
         input.cam = Camera.main;
         input.clickMask = ~(1 << UnitLayer);
         input.ghostMaterial = ghostMat;
+        {
+            // the rally flag: a little blue paper banner on a pole
+            var flag = new GameObject("RallyFlagTemplate");
+            flag.transform.SetParent(game.transform, false);
+            PaperArt.Card(PaperArt.Plane(flag.transform), PaperArt.Flag(true), Vector3.zero, new Vector2(8f / 130f, 0f), 0.85f, "Flag").shadowCastingMode = ShadowCastingMode.On;
+            flag.SetActive(false);
+            input.rallyFlag = flag;
+        }
         var director = game.AddComponent<CameraDirector>();
         director.titleCam = titleCam;
         director.gameCam = gameCam;
@@ -466,8 +475,8 @@ public static class BuildGame
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
         RenderSettings.fogColor = PaperArt.PaperColor;
-        RenderSettings.fogStartDistance = 55f;
-        RenderSettings.fogEndDistance = 130f;
+        RenderSettings.fogStartDistance = 80f;
+        RenderSettings.fogEndDistance = 170f;
 
         var volGo = new GameObject("Global Volume");
         var vol = volGo.AddComponent<Volume>();
@@ -1732,6 +1741,54 @@ public static class BuildGame
         return SaveSprite(px, IconSize, IconSize, $"{IconDir}/{name}.png", Vector4.zero);
     }
 
+    // The mouse pointer: a little engraved hand pointing up-left, out of a lace cuff.
+    const int CursorPx = 48;
+    static Texture2D PaperCursor(out Vector2 hotspot)
+    {
+        Color skin = PaperArt.Hex("#E6BE9B"), lace = PaperArt.Hex("#F7F2E4"), sleeve = PaperArt.TeamBlue;
+        var c = new Vector2(50, 50);
+        const float tilt = 28f, k = 0.82f;
+        float cs = Mathf.Cos(-tilt * Mathf.Deg2Rad), sn = Mathf.Sin(-tilt * Mathf.Deg2Rad);
+        // drawn pointing straight up, then turned so the finger points up-left
+        System.Func<Vector2, float> Up(System.Func<Vector2, float> f) => p =>
+        {
+            var d = (p - c) / k;
+            return f(c + new Vector2(d.x * cs - d.y * sn, d.x * sn + d.y * cs)) * k;
+        };
+        float Finger(Vector2 q) => PaperArt.Cap(q, new Vector2(47, 52), new Vector2(47, 90), 8.5f);
+        float Palm(Vector2 q) => Mathf.Min(PaperArt.Ell(q, new Vector2(56, 40), new Vector2(21, 17)), PaperArt.Cap(q, new Vector2(40, 34), new Vector2(31, 54), 7.5f));
+        float Curled(Vector2 q) => Mathf.Min(PaperArt.Cap(q, new Vector2(59, 52), new Vector2(66, 50), 7.5f), Mathf.Min(PaperArt.Cap(q, new Vector2(64, 42), new Vector2(72, 41), 7f), PaperArt.Cap(q, new Vector2(66, 32), new Vector2(72, 31), 6.5f)));
+        var s = new PaperArt.Sheet(100, 100, CursorPx / 100f);
+        s.Fill(Up(q => PaperArt.Box(q, new Vector2(57, 8), new Vector2(17, 10))), sleeve, p => 0.45f, 60f, 3f, 2.2f, 0f);
+        s.Fill(Up(q => PaperArt.Ell(q, new Vector2(56, 21), new Vector2(23, 8))), lace, p => 0.12f, 0f, 3f, 2.2f, 0f);
+        s.Fill(Up(q => Mathf.Min(Palm(q), Curled(q))), skin, p => 0.3f, 70f, 3f, 2.2f, 0f);
+        s.Fill(Up(Finger), skin, p => 0.12f, 70f, 3f, 2.2f, 0f);
+        var px32 = s.Finish(3);
+        var tex = new Texture2D(s.w, s.h, TextureFormat.RGBA32, false);
+        tex.SetPixels32(px32);
+        tex.Apply();
+        string path = $"{UiDir}/Cursor_Finger.png";
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        var imp = (TextureImporter)AssetImporter.GetAtPath(path);
+        imp.textureType = TextureImporterType.Cursor;
+        imp.isReadable = true;
+        imp.mipmapEnabled = false;
+        imp.alphaIsTransparency = true;
+        imp.textureCompression = TextureImporterCompression.Uncompressed;
+        imp.npotScale = TextureImporterNPOTScale.None;
+        imp.SaveAndReimport();
+        // the fingertip, turned like the drawing; Cursor hotspots count from the top-left
+        var tip = new Vector2(0f, 90f + 8.5f - 50f) * k;
+        float a = tilt * Mathf.Deg2Rad;
+        tip = c + new Vector2(tip.x * Mathf.Cos(a) - tip.y * Mathf.Sin(a), tip.x * Mathf.Sin(a) + tip.y * Mathf.Cos(a));
+        tip.x -= 3f * Mathf.Cos(a); // finger axis sits at x 47, not 50
+        hotspot = new Vector2(Mathf.Round(tip.x * CursorPx / 100f), Mathf.Round((100f - tip.y) * CursorPx / 100f));
+        hotspot = Vector2.Max(hotspot, Vector2.zero);
+        return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+    }
+
     // The Holy Eel for the title screen: a long, wavy cut-out with a halo.
     static Sprite TitleEel()
     {
@@ -1838,6 +1895,19 @@ public static class BuildGame
             }, steel, p => 0.35f, 20f, 6f, 4.5f, 0f);
             foreach (var (c, r) in new[] { (new Vector2(74, 24), 12f), (new Vector2(56, 16), 8f) })
                 s.Fill(p => PaperArt.Poly(p, new[] { c + new Vector2(-r, -r * 0.6f), c + new Vector2(-r * 0.4f, r), c + new Vector2(r * 0.7f, r * 0.7f), c + new Vector2(r, -r * 0.5f) }), gold, p => (p.x - c.x) / r * 0.4f + 0.2f, 30f, 5f, 4.5f, 0f);
+        });
+
+        art.rally = PaperIcon("Cmd_Rally", PaperArt.Hex("#7D8A4E"), s =>
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                var c = new Vector2(16 + i * 11, 14 + i * 4 + Mathf.Sin(i * 1.3f) * 3f);
+                s.Ink(p => PaperArt.Ell(p, c, new Vector2(3.6f, 2.4f)));
+            }
+            s.Fill(p => PaperArt.Cap(p, new Vector2(72, 12), new Vector2(72, 92), 3.2f), wood, p => 0.4f, 0f, 6f, 4f, 0f);
+            s.Fill(p => PaperArt.Circ(p, new Vector2(72, 92), 5f), brass, p => 0.3f, 0f, 6f, 4f, 0f);
+            var banner = new[] { new Vector2(72, 88), new Vector2(26, 80), new Vector2(38, 68), new Vector2(26, 56), new Vector2(72, 52) };
+            s.Fill(p => PaperArt.Poly(p, banner), blue, p => 0.15f + (72f - p.x) / 46f * 0.4f, 70f, 6f, 4.5f, 0f);
         });
 
         art.cancel = PaperIcon("Cmd_Cancel", PaperArt.Hex("#6E6A62"), s =>

@@ -14,6 +14,7 @@ public class Trainer : MonoBehaviour
 
     public Health Health { get; private set; }
     public Vector3? Rally { get; private set; }
+    public Component RallyTarget { get; private set; } // a mine, deposit, tree or enemy, or null for a spot
     public IReadOnlyList<UnitDef> Queue => queue;
     public float Progress => queue.Count > 0 ? Mathf.Clamp01(time / Mathf.Max(0.1f, queue[0].trainTime)) : 0f;
     public bool Blocked { get; private set; } // unit cap reached
@@ -54,7 +55,23 @@ public class Trainer : MonoBehaviour
         GameLoop.Instance?.Add(Team, def.gold, def.wood);
     }
 
-    public void SetRally(Vector3 p) => Rally = p;
+    public void SetRally(Vector3 p, Component target = null)
+    {
+        Rally = p;
+        RallyTarget = target;
+    }
+
+    // Where the rally flag stands: on its target while that still exists.
+    public Vector3? RallyPoint
+    {
+        get
+        {
+            if (!Rally.HasValue) return null;
+            if (RallyTarget is WoodTree t && t && !t.Felled) return t.transform.position;
+            if (RallyTarget is Health h && h && !h.IsDead) return h.transform.position;
+            return Rally;
+        }
+    }
 
     void Update()
     {
@@ -83,7 +100,29 @@ public class Trainer : MonoBehaviour
         Fx.Instance?.Dust(hit.position, 0.5f);
         if (building) building.DoorPop();
         if (Team == Team.Ally) Sfx.PlayAt("blip", hit.position, 0.5f, 0.05f);
-        if (Rally.HasValue) u.CommandMove(Rally.Value + Random.insideUnitSphere.Flat() * 0.8f);
+        if (Rally.HasValue) GoToRally(u);
         else u.CommandMove(hit.position + look.normalized * 2.5f + Random.insideUnitSphere.Flat() * 1.2f);
+    }
+
+    // Warcraft-style: Knechte sent to a mine dig gold, to a tree chop wood;
+    // soldiers sent at an enemy attack it, everyone else walks to the flag.
+    void GoToRally(Unit u)
+    {
+        var p = Rally.Value;
+        if (u is Peasant worker)
+        {
+            Building mine = RallyTarget as Building;
+            if (RallyTarget is GoldDeposit dep) mine = dep.Mine;
+            if (mine && mine.IsMine && mine.Ready && mine.Team == Team) { worker.OrderGold(mine); return; }
+            if (RallyTarget is WoodTree tree)
+            {
+                if (!tree || tree.Felled) tree = WoodTree.Nearest(p, 12f);
+                if (tree) { worker.OrderWood(tree); return; }
+            }
+        }
+        if (RallyTarget is Health foe && foe && !foe.IsDead && foe.team != Team && !(u is Peasant)) { u.CommandAttack(foe); return; }
+        if (RallyTarget is Health target && target && !target.IsDead) p = target.transform.position;
+        if (u is Peasant) u.CommandMove(p + Random.insideUnitSphere.Flat() * 0.8f);
+        else u.CommandAttackMove(p + Random.insideUnitSphere.Flat() * 0.8f);
     }
 }

@@ -10,7 +10,7 @@ public class RtsCamera : MonoBehaviour
     public CinemachinePositionComposer composer;
     public float panSpeed = 30f;
     public float edgePixels = 10f;
-    public float minDistance = 16f, maxDistance = 42f;
+    public float minDistance = 16f, maxDistance = 64f;
     public Vector2 xRange = new Vector2(-48f, 48f);
     public Vector2 zRange = new Vector2(-17f, 15f);
 
