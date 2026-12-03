@@ -11,6 +11,10 @@ public class TeamTint : MonoBehaviour
     public Renderer[] stoneParts;
     public Material allyStone;
     public Material enemyStone;
+    [Tooltip("Paper cut-outs: each card has its own blue and red picture.")]
+    public Renderer[] cards;
+    public Material[] allyCards;
+    public Material[] enemyCards;
 
     public void Apply(Team team)
     {
@@ -20,5 +24,8 @@ public class TeamTint : MonoBehaviour
         var s = team == Team.Ally ? allyStone : enemyStone;
         if (s != null)
             foreach (var r in stoneParts) if (r) r.sharedMaterial = s;
+        if (cards != null)
+            for (int i = 0; i < cards.Length; i++)
+                if (cards[i]) cards[i].sharedMaterial = team == Team.Ally ? allyCards[i] : enemyCards[i];
     }
 }

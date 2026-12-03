@@ -44,8 +44,8 @@ public class Prophet : Unit
             if (Health.IsDead || t == null) break;
             time += Time.deltaTime;
             float k = Mathf.Clamp01(time / 0.25f);
-            if (armL) armL.localRotation = Quaternion.Euler(-150f * k, 0f, 20f * k);
-            if (armR) armR.localRotation = Quaternion.Euler(-150f * k, 0f, -20f * k);
+            if (armL) armL.localRotation = Quaternion.Euler(0f, 0f, -150f * k);
+            if (armR) armR.localRotation = Quaternion.Euler(0f, 0f, 150f * k);
             if (halo) halo.localScale = Vector3.one * (1.3f + 0.2f * Mathf.Sin(Time.time * 10f));
             if (beam)
             {

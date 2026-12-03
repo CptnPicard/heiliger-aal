@@ -6,30 +6,70 @@ using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
+// Sprites for the HUD, made by AgentScripts/BuildGame.cs: 9-slice frames and the
+// painted command and resource icons. Unit and building icons sit on their defs.
+[System.Serializable]
+public class HudArt
+{
+    public Sprite panel, slot, highlight, bar, barFill, button, badge, bubble, banner, eel;
+    public Sprite attack, stop, work, cancel, gold, wood, food, castle, deposit;
+}
+
 // The game shell and HUD, built in code with uGUI + TextMeshPro, palette-styled.
 // Screens follow GameLoop's state: Ready = title, Running = HUD, Paused = pause
-// menu, Won/Lost = end screen. Also: build menu, speech bubbles, notices.
+// menu, Won/Lost = end screen. In the game: resources on top, selection info and
+// the command card at the bottom (Warcraft style), speech bubbles, notices.
 public class Hud : MonoBehaviour
 {
     public static Hud Instance { get; private set; }
     public Camera worldCamera;
+    public HudArt art = new HudArt();
+    public Font paperFont; // IM FELL English (OFL), set by the scene builder
+
+    // the printed-paper look: ink on cream, red rubric headings, dark ochre gold
+    public static readonly Color InkC = new Color(0.141f, 0.098f, 0.059f);
+    public static readonly Color PaperC = new Color(0.953f, 0.918f, 0.827f);
+    public static readonly Color Rubric = new Color(0.56f, 0.16f, 0.1f);
+    public static readonly Color Ochre = new Color(0.55f, 0.38f, 0.07f);
+    public static readonly Color BlueInk = new Color(0.17f, 0.3f, 0.55f);
+    public static readonly Color RedInk = new Color(0.62f, 0.18f, 0.13f);
+    public static readonly Color Sepia = new Color(0.23f, 0.16f, 0.1f);
+    static Color Faded(float a) => Palette.WithAlpha(InkC, a);
+    // the game's bright palette colours, as printing inks
+    static Color Inked(Color c)
+    {
+        if (c == Palette.Enemy) return RedInk;
+        if (c == Palette.Ally) return BlueInk;
+        if (c == Palette.Gold) return Ochre;
+        if (c == Palette.Wood) return Sepia;
+        if (c == Palette.Snow) return InkC;
+        return c;
+    }
 
     RectTransform root;
     Sprite white;
     TMP_FontAsset font;
 
-    CanvasGroup hudGroup, titleGroup, pauseGroup, endGroup, menuGroup;
-    Image grenadeCd, grenadeFrame;
-    TMP_Text grenadeCdText;
-    TMP_Text goldText, troopsText, timeText, hintText, heroDownText, noticeText, dialogText;
-    TMP_Text titlePrompt, endTitle, endSub, endStats, endRecord, menuGoldText;
-    Image allyFill, enemyFill, heroFill, flash, fade, hitEdge;
+    CanvasGroup hudGroup, titleGroup, pauseGroup, endGroup;
+    TMP_Text goldText, woodText, foodText, troopsText, timeText, hintText, noticeText, dialogText;
+    TMP_Text titlePrompt, endTitle, endSub, endStats, endRecord;
+    RectTransform titleEel;
+    Image allyFill, enemyFill, flash, fade, hitEdge, dragBox, tipIcon;
     RectTransform goldPanel;
-    float goldShown, allyShown = 1f, enemyShown = 1f, heroShown = 1f;
-    float heroDownUntil, noticeUntil;
+    float goldShown, woodShown, allyShown = 1f, enemyShown = 1f;
+    float noticeUntil;
 
-    Plot menuPlot;
-    readonly List<(Button button, Image back, TMP_Text cost, BuildingDef def)> cards = new List<(Button, Image, TMP_Text, BuildingDef)>();
+    // ---- bottom: selection info + command card ----
+    RectTransform infoPanel, cardPanel, tipPanel;
+    TMP_Text infoName, infoSub, infoHp, infoStatus, tipName, tipCost, tipBlurb, tipReason;
+    Image infoHpFill, infoIcon, infoProgressBack, infoProgressFill, portraitSlot;
+    class Slot { public Image back, icon, frame, progress, dim, costBack, badge; public TMP_Text name, key, cost; public Button button; public Command cmd; }
+    readonly Slot[] slots = new Slot[12];
+    class Mini { public Image back, icon, hp; public TMP_Text label; public Button button; public Unit unit; }
+    readonly List<Mini> minis = new List<Mini>();
+    readonly List<Image> queueIcons = new List<Image>();
+    readonly List<Image> queuePics = new List<Image>();
+    readonly List<TMP_Text> queueLabels = new List<TMP_Text>();
 
     class Floater { public TMP_Text text; public Image back, edge; public Vector3 world; public Transform follow; public float age, life; public bool rise; }
     readonly List<Floater> floaters = new List<Floater>();
@@ -41,12 +81,10 @@ public class Hud : MonoBehaviour
     readonly List<Health> hpBarGone = new List<Health>();
     Transform barLayer;
     readonly HashSet<Health> measuredStable = new HashSet<Health>();
+    readonly HashSet<Health> selectedSet = new HashSet<Health>();
     int barFrame;
     const float HpPerTick = 25f;
-    static readonly Color HeroGreen = Color.Lerp(Palette.Meadow, Palette.Hay, 0.25f) * 1.35f;
     readonly Stack<Floater> floaterPool = new Stack<Floater>();
-
-    public bool BuildMenuOpen => menuGroup != null && menuGroup.alpha > 0.5f;
 
     void Awake()
     {
@@ -58,6 +96,16 @@ public class Hud : MonoBehaviour
         tex.Apply();
         white = Sprite.Create(tex, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f));
         font = TMP_Settings.defaultFontAsset;
+        if (paperFont)
+        {
+            var fa = TMP_FontAsset.CreateFontAsset(paperFont);
+            if (fa)
+            {
+                fa.name = "IM FELL English (dynamic)";
+                if (font) fa.fallbackFontAssetTable = new List<TMP_FontAsset> { font };
+                font = fa;
+            }
+        }
         Build();
     }
 
@@ -70,8 +118,8 @@ public class Hud : MonoBehaviour
     {
         var loop = GameLoop.Instance;
         loop.StateChanged += OnState;
-        goldShown = loop.Gold;
-        BuildMenuCards(loop.buildings);
+        goldShown = loop.Gold(Team.Ally);
+        woodShown = loop.Wood(Team.Ally);
         OnState(loop.State);
     }
 
@@ -101,7 +149,7 @@ public class Hud : MonoBehaviour
         scaler.matchWidthOrHeight = 0.5f;
         root = (RectTransform)canvasGo.transform;
 
-        Color panel = Palette.WithAlpha(Palette.Shadow, 0.8f);
+        Color panel = art.panel ? Color.white : Palette.WithAlpha(Palette.Shadow, 0.8f);
 
         // ---- LoL-style health bars over enemies, below the speech bubbles ----
         var barGroup = Group("HealthBars");
@@ -115,192 +163,422 @@ public class Hud : MonoBehaviour
 
         // ---- HUD ----
         hudGroup = Group("HUD");
-        goldPanel = Panel(hudGroup.transform, "Gold", new Vector2(0, 1), new Vector2(30, -26), new Vector2(250, 74), panel);
-        var gem = Img(goldPanel, "Gem", new Vector2(0, 0.5f), new Vector2(42, 0), new Vector2(26, 26), Palette.Gold);
-        gem.rectTransform.localEulerAngles = new Vector3(0, 0, 45);
-        goldText = Text(goldPanel, "Value", "150", 40, Palette.Gold, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(150, 0), new Vector2(150, 60));
+        goldPanel = Panel(hudGroup.transform, "Resources", new Vector2(0, 1), new Vector2(22, -18), new Vector2(600, 86), panel);
+        Icon(goldPanel, art.gold, new Vector2(58, 0), 54);
+        goldText = Text(goldPanel, "Gold", "0", 38, Ochre, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(155, 0), new Vector2(110, 50));
+        Icon(goldPanel, art.wood, new Vector2(240, 0), 54);
+        woodText = Text(goldPanel, "Wood", "0", 38, Sepia, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(337, 0), new Vector2(110, 50));
+        Icon(goldPanel, art.food, new Vector2(422, 0), 54);
+        foodText = Text(goldPanel, "Food", "0/0", 34, BlueInk, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(520, 0), new Vector2(120, 50));
 
-        var mid = Panel(hudGroup.transform, "Troops", new Vector2(0.5f, 1), new Vector2(0, -26), new Vector2(560, 92), panel);
-        troopsText = Text(mid, "Troops", "", 30, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -28), new Vector2(540, 44));
-        timeText = Text(mid, "Time", "", 22, Palette.WithAlpha(Palette.TextLight, 0.75f), TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 22), new Vector2(540, 30));
+        var mid = Panel(hudGroup.transform, "Troops", new Vector2(0.5f, 1), new Vector2(0, -18), new Vector2(560, 96), panel);
+        troopsText = Text(mid, "Troops", "", 30, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -34), new Vector2(520, 40));
+        timeText = Text(mid, "Time", "", 23, Faded(0.75f), TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 27), new Vector2(520, 30));
 
-        var bars = Panel(hudGroup.transform, "Bars", new Vector2(1, 1), new Vector2(-30, -26), new Vector2(420, 150), panel);
-        allyFill = Bar(bars, "ENGLÄNDER", new Vector2(0, -32), Palette.Ally);
-        enemyFill = Bar(bars, "FRANZOSEN", new Vector2(0, -74), Palette.Enemy);
-        heroFill = Bar(bars, "HELD", new Vector2(0, -116), Palette.AllyLight);
+        var bars = Panel(hudGroup.transform, "Bars", new Vector2(1, 1), new Vector2(-22, -18), new Vector2(470, 122), panel);
+        allyFill = CastleBar(bars, "Engländer", -42, Palette.Ally);
+        enemyFill = CastleBar(bars, "Franzosen", -82, Palette.Enemy);
 
-        var hintBack = Img(hudGroup.transform, "HintBack", new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(1280, 46), Palette.WithAlpha(Palette.Shadow, 0.6f));
-        hintBack.raycastTarget = false;
-        hintText = Text(hudGroup.transform, "Hint", "KLICK: LAUFEN   ·   KLICK AUF GEGNER: ANGREIFEN   ·   GOLDENER BAUPLATZ: BAUEN   ·   Q: GRANATE   ·   ESC: PAUSE",
-            20, Palette.WithAlpha(Palette.TextLight, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 36), new Vector2(1500, 36));
+        hintText = Text(hudGroup.transform, "Hint", "", 20, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -136), new Vector2(1700, 28));
+        hintText.outlineWidth = 0.3f;
+        dialogText = Text(hudGroup.transform, "Dialog", "", 38, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 290), new Vector2(1600, 60));
+        noticeText = Text(hudGroup.transform, "Notice", "", 32, RedInk, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -178), new Vector2(1400, 40));
 
-        // ---- Hero ability: Heilige Handgranate ----
-        var gb = Img(hudGroup.transform, "GrenadeButton", new Vector2(1, 0), new Vector2(-175, 140), new Vector2(290, 116), panel);
-        var gbtn = gb.gameObject.AddComponent<Button>();
-        gbtn.onClick.AddListener(() => { UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null); InputRouter.Instance?.BeginAim(); });
-        var nav = gbtn.navigation; nav.mode = Navigation.Mode.None; gbtn.navigation = nav;
-        grenadeFrame = Img(gb.transform, "Frame", new Vector2(0.5f, 1), new Vector2(0, -3), new Vector2(290, 6), Palette.Gold);
-        grenadeFrame.raycastTarget = false;
-        var orb = Img(gb.transform, "Orb", new Vector2(0, 0.5f), new Vector2(56, -6), new Vector2(46, 46), Palette.Gold);
-        orb.rectTransform.localEulerAngles = new Vector3(0, 0, 45);
-        orb.raycastTarget = false;
-        var crossV = Img(gb.transform, "CrossV", new Vector2(0, 0.5f), new Vector2(56, 30), new Vector2(7, 26), Palette.Gold);
-        var crossH = Img(gb.transform, "CrossH", new Vector2(0, 0.5f), new Vector2(56, 34), new Vector2(20, 7), Palette.Gold);
-        crossV.raycastTarget = crossH.raycastTarget = false;
-        Text(gb.transform, "Name", "HEILIGE\nHANDGRANATE", 20, Palette.TextLight, TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(190, 10), new Vector2(180, 60));
-        Text(gb.transform, "Key", "Q, DANN KLICK", 14, Palette.WithAlpha(Palette.TextLight, 0.6f), TextAlignmentOptions.Left, new Vector2(0, 0.5f), new Vector2(190, -36), new Vector2(180, 24));
-        grenadeCd = Img(gb.transform, "Cooldown", new Vector2(0, 0.5f), new Vector2(56, 0), new Vector2(96, 96), Palette.WithAlpha(Palette.Shadow, 0.78f));
-        grenadeCd.type = Image.Type.Filled;
-        grenadeCd.fillMethod = Image.FillMethod.Radial360;
-        grenadeCd.fillOrigin = (int)Image.Origin360.Top;
-        grenadeCd.fillClockwise = false;
-        grenadeCd.raycastTarget = false;
-        grenadeCdText = Text(gb.transform, "CdText", "", 40, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0, 0.5f), new Vector2(56, 0), new Vector2(110, 60));
+        BuildInfoPanel(panel);
+        BuildCard(panel);
 
-        dialogText = Text(hudGroup.transform, "Dialog", "", 34, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0), new Vector2(0, 130), new Vector2(1600, 60));
-        noticeText = Text(hudGroup.transform, "Notice", "", 26, Palette.Enemy, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1200, 40));
-        heroDownText = Text(hudGroup.transform, "HeroDown", "", 32, Palette.Enemy, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, -170), new Vector2(900, 50));
+        dragBox = Img(hudGroup.transform, "DragBox", new Vector2(0, 0), Vector2.zero, Vector2.zero, Palette.WithAlpha(PaperC, 0.18f));
+        dragBox.rectTransform.pivot = Vector2.zero;
+        dragBox.raycastTarget = false;
+        var outline = dragBox.gameObject.AddComponent<Outline>();
+        outline.effectColor = Palette.WithAlpha(InkC, 0.85f);
+        outline.effectDistance = new Vector2(2, -2);
 
         hitEdge = Img(root, "HitEdge", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Enemy, 0f), stretch: true);
         hitEdge.raycastTarget = false;
 
-        // ---- Build menu ----
-        menuGroup = Group("BuildMenu");
-        var mp = Panel(menuGroup.transform, "Panel", new Vector2(0.5f, 0), new Vector2(0, 100), new Vector2(1240, 470), Palette.WithAlpha(Palette.Shadow, 0.94f));
-        Text(mp, "Title", "BAUPLATZ · WÄHLE EIN GEBÄUDE", 34, Palette.Gold, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(330, -40), new Vector2(620, 50));
-        Text(mp, "Sub", "Die Wahl ist endgültig.", 22, Palette.WithAlpha(Palette.TextLight, 0.7f), TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(330, -76), new Vector2(620, 30));
-        menuGoldText = Text(mp, "Gold", "", 28, Palette.Gold, TextAlignmentOptions.Right, new Vector2(1, 1), new Vector2(-260, -44), new Vector2(300, 40));
-        var close = Img(mp, "Close", new Vector2(1, 1), new Vector2(-50, -46), new Vector2(56, 56), Palette.WithAlpha(Palette.Stone, 0.9f));
-        var closeBtn = close.gameObject.AddComponent<Button>();
-        closeBtn.onClick.AddListener(() => { Sfx.Play("click", 0.6f, 0f); CloseBuildMenu(); });
-        Text(close.transform, "X", "X", 30, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(50, 50));
-        menuPanel = mp;
-
         // ---- Title ----
         titleGroup = Group("Title");
-        var scrim = Img(titleGroup.transform, "Scrim", new Vector2(0.5f, 0.5f), new Vector2(0, 120), new Vector2(1920, 430), Palette.WithAlpha(Palette.Shadow, 0.55f));
+        var scrim = Spr(titleGroup.transform, "Scrim", art.banner ? art.banner : art.panel, new Vector2(0.5f, 0.5f), new Vector2(0, 110), new Vector2(1560, 440), Color.white);
         scrim.raycastTarget = false;
-        var title = Text(titleGroup.transform, "Name", "HEILIGER AAL", 160, Palette.Gold, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 50), new Vector2(1700, 200));
-        title.characterSpacing = 8;
-        Text(titleGroup.transform, "Sub", "Baue deine Burg aus · Schick deine Truppen · Hol dir den Aal", 34, Palette.AllyLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, -60), new Vector2(1500, 50));
-        titlePrompt = Text(titleGroup.transform, "Prompt", "BELIEBIGE TASTE ZUM STARTEN", 30, Palette.WithAlpha(Palette.TextLight, 0.7f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.25f), Vector2.zero, new Vector2(1200, 50));
-        titlePrompt.characterSpacing = 12;
+        var title = Text(titleGroup.transform, "Name", "Heiliger Aal", 170, Rubric, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 50), new Vector2(1700, 200));
+        title.characterSpacing = 2;
+        Text(titleGroup.transform, "Sub", "Gold schürfen · Holz hacken · Truppen ausheben · den Aal holen", 38, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, -60), new Vector2(1500, 50));
+        if (art.eel)
+        {
+            titleEel = Spr(titleGroup.transform, "Aal", art.eel, new Vector2(0.5f, 0.5f), new Vector2(0, -225), new Vector2(1150, 391), Color.white).rectTransform;
+            titleEel.GetComponent<Image>().raycastTarget = false;
+        }
+        titlePrompt = Text(titleGroup.transform, "Prompt", "~ Beliebige Taste zum Starten ~", 34, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.07f), Vector2.zero, new Vector2(1200, 50));
+        titlePrompt.characterSpacing = 4;
 
         // ---- Pause ----
         pauseGroup = Group("Pause");
-        Img(pauseGroup.transform, "Dim", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Shadow, 0.65f), stretch: true);
-        var pp = Panel(pauseGroup.transform, "Panel", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(620, 520), Palette.WithAlpha(Palette.Shadow, 0.92f));
-        Text(pp, "Title", "PAUSE", 72, Palette.Gold, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -70), new Vector2(600, 90));
-        Slider(pp, "MUSIK", new Vector2(0, 90), Sfx.MusicGain, v => Sfx.MusicGain = v);
-        Slider(pp, "EFFEKTE", new Vector2(0, 20), Sfx.SfxGain, v => { Sfx.SfxGain = v; Sfx.Play("blip", 0.6f); });
-        Button(pp, "WEITER (ESC)", new Vector2(0, -85), Palette.Ally, () => GameLoop.Instance.TogglePause());
-        Button(pp, "NEUSTART", new Vector2(0, -175), Palette.Stone, () => GameLoop.Instance.Restart());
+        Img(pauseGroup.transform, "Dim", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Sepia, 0.55f), stretch: true);
+        var pp = Panel(pauseGroup.transform, "Panel", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(640, 660), panel);
+        Text(pp, "Title", "Pause", 80, Rubric, TextAlignmentOptions.Center, new Vector2(0.5f, 1), new Vector2(0, -70), new Vector2(600, 90));
+        Slider(pp, "Musik", new Vector2(0, 150), Sfx.MusicGain, v => Sfx.MusicGain = v);
+        Slider(pp, "Effekte", new Vector2(0, 80), Sfx.SfxGain, v => { Sfx.SfxGain = v; Sfx.Play("blip", 0.6f); });
+        Button(pp, "Weiter (Esc)", new Vector2(0, -30), Palette.Ally, () => GameLoop.Instance.TogglePause());
+        Button(pp, "Neustart", new Vector2(0, -120), Palette.Stone, () => GameLoop.Instance.Restart());
+        Button(pp, "Spiel beenden", new Vector2(0, -210), Palette.Enemy, Quit);
 
         // ---- End ----
         endGroup = Group("End");
-        Img(endGroup.transform, "Dim", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Shadow, 0.6f), stretch: true);
-        endTitle = Text(endGroup.transform, "Title", "", 120, Palette.Gold, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 230), new Vector2(1800, 150));
-        endSub = Text(endGroup.transform, "Sub", "", 34, Palette.AllyLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 130), new Vector2(1600, 50));
-        endStats = Text(endGroup.transform, "Stats", "", 32, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 50), new Vector2(1500, 50));
-        endRecord = Text(endGroup.transform, "Record", "", 26, Palette.WithAlpha(Palette.AllyLight, 0.85f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, -10), new Vector2(1500, 40));
-        Button(endGroup.transform, "NOCHMAL (R)", new Vector2(0, -130), Palette.Ally, () => GameLoop.Instance.Restart());
+        Img(endGroup.transform, "Dim", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Sepia, 0.5f), stretch: true);
+        Spr(endGroup.transform, "Sheet", art.banner ? art.banner : art.panel, new Vector2(0.5f, 0.5f), new Vector2(0, 90), new Vector2(1500, 600), Color.white).raycastTarget = false;
+        endTitle = Text(endGroup.transform, "Title", "", 120, Rubric, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 230), new Vector2(1800, 150));
+        endSub = Text(endGroup.transform, "Sub", "", 38, BlueInk, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 130), new Vector2(1600, 50));
+        endStats = Text(endGroup.transform, "Stats", "", 34, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 50), new Vector2(1500, 50));
+        endRecord = Text(endGroup.transform, "Record", "", 30, Faded(0.8f), TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, -10), new Vector2(1500, 40));
+        Button(endGroup.transform, "Nochmal (R)", new Vector2(0, -150), Palette.Ally, () => GameLoop.Instance.Restart());
 
         // ---- Overlays ----
         flash = Img(root, "Flash", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Gold, 0f), stretch: true);
         flash.raycastTarget = false;
-        fade = Img(root, "Fade", Vector2.zero, Vector2.zero, Vector2.zero, Palette.Shadow, stretch: true);
+        fade = Img(root, "Fade", Vector2.zero, Vector2.zero, Vector2.zero, PaperC, stretch: true);
         fade.raycastTarget = false;
-        StartCoroutine(Ease.Tween(0.6f, t => fade.color = Palette.WithAlpha(Palette.Shadow, 1f - t), Ease.OutCubic));
+        StartCoroutine(Ease.Tween(0.6f, t => fade.color = Palette.WithAlpha(PaperC, 1f - t), Ease.OutCubic));
     }
 
     Transform floaterLayer;
-    RectTransform menuPanel;
 
-    void BuildMenuCards(BuildingDef[] defs)
+    // ------------------------------------------------------------------ bottom panels
+    void BuildInfoPanel(Color panel)
     {
-        if (defs == null) return;
-        const float w = 380, h = 160;
-        for (int i = 0; i < defs.Length; i++)
+        infoPanel = Panel(hudGroup.transform, "Info", new Vector2(0.5f, 0), new Vector2(-150, 14), new Vector2(920, 240), panel);
+        var portrait = Spr(infoPanel, "Portrait", art.slot, new Vector2(0, 0.5f), new Vector2(128, 0), new Vector2(186, 186), Color.white);
+        portrait.raycastTarget = false;
+        portraitSlot = portrait;
+        infoIcon = Img(portrait.transform, "Icon", Vector2.zero, Vector2.zero, Vector2.zero, Color.white, stretch: true);
+        Inset(infoIcon, 9);
+        infoIcon.raycastTarget = false;
+        infoName = Text(infoPanel, "Name", "", 36, Rubric, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(510, -42), new Vector2(520, 44));
+        infoSub = Text(infoPanel, "Sub", "", 23, Faded(0.7f), TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(510, -74), new Vector2(520, 30));
+        infoHpFill = BarWidget(infoPanel, new Vector2(0, 1), new Vector2(430, -108), new Vector2(360, 26), Palette.Ally);
+        infoHp = Text(infoPanel, "Hp", "", 23, InkC, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(720, -108), new Vector2(200, 30));
+        infoStatus = Text(infoPanel, "Status", "", 24, InkC, TextAlignmentOptions.TopLeft, new Vector2(0, 1), new Vector2(530, -158), new Vector2(560, 60));
+        infoStatus.textWrappingMode = TextWrappingModes.Normal;
+        infoProgressFill = BarWidget(infoPanel, new Vector2(0, 0), new Vector2(430, 34), new Vector2(360, 18), Palette.Gold);
+        infoProgressBack = (Image)infoProgressFill.transform.parent.GetComponent<Image>();
+        for (int i = 0; i < Trainer.MaxQueue; i++)
         {
-            var def = defs[i];
-            int col = i % 3, row = i / 3;
-            var pos = new Vector2(-400 + col * 400, -190 - row * 180);
-            var back = Img(menuPanel, def.name, new Vector2(0.5f, 1), pos, new Vector2(w, h), Color.Lerp(Palette.Shadow, Palette.Stone, 0.3f));
-            back.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-            var icon = Img(back.transform, "Icon", new Vector2(0, 0.5f), new Vector2(50, 18), new Vector2(54, 54), def.iconColor);
-            icon.rectTransform.localEulerAngles = new Vector3(0, 0, 45);
-            Text(back.transform, "Name", def.name.ToUpperInvariant(), 26, Palette.TextLight, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(240, -30), new Vector2(280, 36));
-            Text(back.transform, "Unit", "→ " + def.unitName, 22, Palette.Gold, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(240, -62), new Vector2(280, 30));
-            var blurb = Text(back.transform, "Blurb", def.blurb, 17, Palette.WithAlpha(Palette.TextLight, 0.75f), TextAlignmentOptions.TopLeft, new Vector2(0, 1), new Vector2(240, -108), new Vector2(280, 56));
-            blurb.textWrappingMode = TextWrappingModes.Normal;
-            blurb.outlineWidth = 0f;
-            var cost = Text(back.transform, "Cost", def.cost.ToString(), 26, Palette.Gold, TextAlignmentOptions.Center, new Vector2(0, 0), new Vector2(50, 30), new Vector2(90, 34));
-            var b = back.gameObject.AddComponent<Button>();
-            var colors = b.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = Color.Lerp(Color.white, Palette.Gold, 0.35f);
-            colors.pressedColor = Color.Lerp(Color.white, Palette.Shadow, 0.3f);
-            colors.disabledColor = Palette.WithAlpha(Palette.Shadow, 0.6f);
-            b.colors = colors;
-            b.onClick.AddListener(() => Choose(def));
-            cards.Add((b, back, cost, def));
+            var q = Spr(infoPanel, "Queue", art.slot, new Vector2(0, 0), new Vector2(650 + i * 54, 40), new Vector2(50, 50), Color.white);
+            q.raycastTarget = false;
+            queueIcons.Add(q);
+            var pic = Img(q.transform, "Pic", Vector2.zero, Vector2.zero, Vector2.zero, Color.white, stretch: true);
+            Inset(pic, 4);
+            pic.raycastTarget = false;
+            queuePics.Add(pic);
+            queueLabels.Add(Text(q.transform, "L", "", 18, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(50, 50)));
+        }
+        // multi-selection: one small card per unit (click = select only that one)
+        for (int i = 0; i < 24; i++)
+        {
+            int col = i % 12, row = i / 12;
+            var back = Spr(infoPanel, "Mini", art.slot, new Vector2(0, 1), new Vector2(64 + col * 72, -66 - row * 98), new Vector2(66, 66), Color.white);
+            var m = new Mini { back = back };
+            m.icon = Img(back.transform, "Pic", Vector2.zero, Vector2.zero, Vector2.zero, Color.white, stretch: true);
+            Inset(m.icon, 4);
+            m.icon.raycastTarget = false;
+            m.label = Text(back.transform, "L", "", 20, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(60, 40));
+            m.hp = BarWidget(back.transform, new Vector2(0.5f, 0), new Vector2(0, -10), new Vector2(64, 12), Palette.Ally);
+            m.button = back.gameObject.AddComponent<Button>();
+            var nav = m.button.navigation; nav.mode = Navigation.Mode.None; m.button.navigation = nav;
+            var mm = m;
+            m.button.onClick.AddListener(() =>
+            {
+                EventSystem.current?.SetSelectedGameObject(null);
+                var ir = InputRouter.Instance;
+                if (ir == null || mm.unit == null) return;
+                ir.Units.Clear();
+                ir.Units.Add(mm.unit);
+            });
+            minis.Add(m);
         }
     }
 
-    // ------------------------------------------------------------------ build menu
-    public void OpenBuildMenu(Plot plot)
+    void BuildCard(Color panel)
     {
-        menuPlot = plot;
-        Show(menuGroup, true);
-        StartCoroutine(Ease.Tween(0.2f, k => menuPanel.localScale = Vector3.one * Mathf.Lerp(0.9f, 1f, Ease.OutBack(k)), x => x));
-    }
-
-    public void CloseBuildMenu()
-    {
-        menuPlot = null;
-        if (menuGroup) Show(menuGroup, false);
-    }
-
-    void Choose(BuildingDef def)
-    {
-        var loop = GameLoop.Instance;
-        if (menuPlot == null || !menuPlot.CanBuild) { CloseBuildMenu(); return; }
-        if (!loop.TrySpend(def.cost))
+        const float size = 102f, gap = 8f;
+        float w = 4 * size + 3 * gap + 44, h = 3 * size + 2 * gap + 44;
+        cardPanel = Panel(hudGroup.transform, "Card", new Vector2(1, 0), new Vector2(-14, 14), new Vector2(w, h), panel);
+        for (int i = 0; i < 12; i++)
         {
-            Sfx.Play("deny", 0.6f, 0f);
-            Notice("Zu wenig Gold", Palette.Enemy);
+            int col = i % 4, row = i / 4;
+            var pos = new Vector2(22 + size / 2 + col * (size + gap), -(22 + size / 2 + row * (size + gap)));
+            var back = Spr(cardPanel, "Slot", art.slot, new Vector2(0, 1), pos, new Vector2(size, size), Color.white);
+            var sl = new Slot { back = back };
+            sl.icon = Img(back.transform, "Icon", Vector2.zero, Vector2.zero, Vector2.zero, Color.white, stretch: true);
+            Inset(sl.icon, 6);
+            sl.icon.raycastTarget = false;
+            sl.name = Text(back.transform, "Name", "", 17, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 4), new Vector2(92, 40));
+            sl.name.textWrappingMode = TextWrappingModes.Normal;
+            sl.name.characterSpacing = 0;
+            sl.costBack = Img(back.transform, "CostBack", new Vector2(0.5f, 0), new Vector2(0, 18), new Vector2(size - 14, 26), Palette.WithAlpha(PaperC, 0.95f));
+            sl.costBack.raycastTarget = false;
+            sl.cost = Text(sl.costBack.transform, "Cost", "", 21, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(size - 12, 26));
+            sl.cost.fontStyle = FontStyles.Bold;
+            sl.cost.enableAutoSizing = true; sl.cost.fontSizeMin = 13; sl.cost.fontSizeMax = 21;
+            sl.cost.characterSpacing = 0;
+            sl.cost.outlineWidth = 0f;
+            sl.progress = Spr(back.transform, "Progress", art.barFill, new Vector2(0, 0), new Vector2(7, 7), new Vector2(size - 14, 9), Palette.Gold);
+            sl.progress.rectTransform.pivot = new Vector2(0, 0);
+            sl.progress.raycastTarget = false;
+            sl.dim = Img(back.transform, "Dim", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(PaperC, 0.62f), stretch: true);
+            Inset(sl.dim, 6);
+            sl.dim.raycastTarget = false;
+            sl.frame = Spr(back.transform, "Frame", art.highlight, Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Color.white, 0f), stretch: true);
+            sl.frame.raycastTarget = false;
+            sl.badge = Spr(back.transform, "Badge", art.badge, new Vector2(0, 1), new Vector2(18, -18), new Vector2(30, 30), Color.white);
+            sl.badge.raycastTarget = false;
+            sl.key = Text(sl.badge.transform, "Key", "", 18, PaperC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(30, 30));
+            sl.key.characterSpacing = 0;
+            sl.button = back.gameObject.AddComponent<Button>();
+            var nav = sl.button.navigation; nav.mode = Navigation.Mode.None; sl.button.navigation = nav;
+            var colors = sl.button.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1f, 0.93f, 0.8f, 1f);
+            colors.pressedColor = new Color(0.8f, 0.72f, 0.6f, 1f);
+            colors.selectedColor = Color.white;
+            colors.disabledColor = new Color(0.75f, 0.75f, 0.75f, 1f);
+            sl.button.colors = colors;
+            var s2 = sl;
+            sl.button.onClick.AddListener(() =>
+            {
+                EventSystem.current?.SetSelectedGameObject(null);
+                if (s2.cmd != null) { Sfx.Play("click", 0.4f, 0.05f); InputRouter.Instance?.Run(s2.cmd); }
+            });
+            slots[i] = sl;
+        }
+
+        tipPanel = Panel(hudGroup.transform, "Tooltip", new Vector2(1, 0), new Vector2(-14, 14 + h + 10), new Vector2(w, 196), panel);
+        var tipSlot = Spr(tipPanel, "IconSlot", art.slot, new Vector2(0, 1), new Vector2(74, -74), new Vector2(96, 96), Color.white);
+        tipSlot.raycastTarget = false;
+        tipIcon = Img(tipSlot.transform, "Icon", Vector2.zero, Vector2.zero, Vector2.zero, Color.white, stretch: true);
+        Inset(tipIcon, 6);
+        tipIcon.raycastTarget = false;
+        tipName = Text(tipPanel, "Name", "", 28, Rubric, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(290, -40), new Vector2(300, 34));
+        tipName.textWrappingMode = TextWrappingModes.Normal;
+        tipCost = Text(tipPanel, "Cost", "", 23, InkC, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(290, -74), new Vector2(300, 28));
+        tipBlurb = Text(tipPanel, "Blurb", "", 21, InkC, TextAlignmentOptions.TopLeft, new Vector2(0, 1), new Vector2(w / 2, -150), new Vector2(w - 48, 66));
+        tipBlurb.textWrappingMode = TextWrappingModes.Normal;
+        tipBlurb.outlineWidth = 0f;
+        tipBlurb.characterSpacing = 0;
+        tipReason = Text(tipPanel, "Reason", "", 21, RedInk, TextAlignmentOptions.Right, new Vector2(1, 1), new Vector2(-170, -74), new Vector2(300, 26));
+        tipPanel.gameObject.SetActive(false);
+    }
+
+    // Long form for the tooltip ("100 Gold  40 Holz"), short for the slots ("100G 40H").
+    static string CostText(int gold, int wood, bool brief = false)
+    {
+        string gl = brief ? "G" : " Gold", wl = brief ? "H" : " Holz";
+        string g = gold > 0 ? $"<color=#{ColorUtility.ToHtmlStringRGB(Ochre)}>{gold}{gl}</color>" : "";
+        string w = wood > 0 ? $"<color=#{ColorUtility.ToHtmlStringRGB(Sepia)}>{wood}{wl}</color>" : "";
+        return g.Length > 0 && w.Length > 0 ? g + (brief ? " " : "  ") + w : g + w;
+    }
+
+    static string Initials(string name)
+    {
+        var parts = name.Split(' ', '-');
+        if (parts.Length >= 2) return (parts[0].Substring(0, 1) + parts[parts.Length - 1].Substring(0, 1)).ToUpperInvariant();
+        return name.Length >= 2 ? name.Substring(0, 2).ToUpperInvariant() : name.ToUpperInvariant();
+    }
+
+    public static Color KindColor(Unit u)
+    {
+        if (u.Def != null) return u.Def.iconColor;
+        switch (u.kind)
+        {
+            case UnitKind.Rabbit: return Palette.Snow;
+            case UnitKind.BlackKnight: return Palette.StoneCool;
+            case UnitKind.Rider: return Palette.Hay;
+            case UnitKind.Monk: return Palette.Gold;
+            case UnitKind.Catapult: return Palette.Wood;
+            case UnitKind.Prophet: return Palette.Flower2;
+            default: return Palette.Skin;
+        }
+    }
+
+    void UpdateBottom(GameLoop loop)
+    {
+        var ir = InputRouter.Instance;
+        // ---- command card ----
+        Command hovered = null;
+        var mouse = UnityEngine.InputSystem.Mouse.current;
+        Vector2 mp = mouse != null ? mouse.position.ReadValue() : Vector2.zero;
+        for (int i = 0; i < 12; i++)
+        {
+            var sl = slots[i];
+            var c = ir != null ? ir.Card[i] : null;
+            sl.cmd = c;
+            bool on = c != null;
+            bool pic = on && c.sprite != null;
+            sl.icon.enabled = on;
+            if (on)
+            {
+                sl.icon.sprite = pic ? c.sprite : white;
+                sl.icon.color = pic ? (c.Enabled ? Color.white : new Color(0.8f, 0.76f, 0.68f, 1f)) : c.icon;
+            }
+            sl.name.text = on && !pic ? c.name : "";
+            sl.key.text = on ? InputRouter.KeyLabel(i) : "";
+            sl.badge.enabled = on;
+            string cost = on ? CostText(c.gold, c.wood, brief: true) : "";
+            sl.cost.text = cost;
+            sl.costBack.enabled = cost.Length > 0;
+            sl.button.interactable = on;
+            sl.dim.enabled = on && !c.Enabled;
+            sl.progress.enabled = on && c.progress >= 0f;
+            if (sl.progress.enabled) sl.progress.rectTransform.sizeDelta = new Vector2(Mathf.Max(12f, (sl.back.rectTransform.sizeDelta.x - 14f) * c.progress), 9f);
+            bool hover = on && RectTransformUtility.RectangleContainsScreenPoint(sl.back.rectTransform, mp, null);
+            if (hover) hovered = c;
+            float glow = on && c.active ? 1f : hover ? 0.6f : 0f;
+            sl.frame.color = Palette.WithAlpha(Color.white, glow);
+        }
+        tipPanel.gameObject.SetActive(hovered != null);
+        if (hovered != null)
+        {
+            tipName.text = hovered.name;
+            tipCost.text = CostText(hovered.gold, hovered.wood);
+            tipBlurb.text = hovered.blurb ?? "";
+            tipReason.text = hovered.reason ?? "";
+            tipIcon.sprite = hovered.sprite ? hovered.sprite : white;
+            tipIcon.color = hovered.sprite ? Color.white : hovered.icon;
+        }
+
+        // ---- selection info ----
+        foreach (var m in minis) { m.back.gameObject.SetActive(false); m.unit = null; }
+        foreach (var q in queueIcons) q.gameObject.SetActive(false);
+        Sprite portrait = null;
+        infoProgressBack.gameObject.SetActive(false);
+        bool single = false;
+        Health h = null;
+        string name = "", sub = "", status = "";
+        Color icon = Palette.Gold;
+        if (ir != null && ir.Units.Count > 1)
+        {
+            SetSingle(false);
+            for (int i = 0; i < ir.Units.Count && i < minis.Count; i++)
+            {
+                var u = ir.Units[i];
+                var m = minis[i];
+                m.unit = u;
+                m.back.gameObject.SetActive(true);
+                var sp = u.Def != null ? u.Def.icon : null;
+                m.icon.sprite = sp ? sp : white;
+                m.icon.color = sp ? Color.white : KindColor(u);
+                m.label.text = sp ? "" : Initials(u.displayName);
+                SetFill(m.hp, u.Health.Fraction);
+            }
             return;
         }
-        var plot = menuPlot;
-        CloseBuildMenu();
-        if (plot.Build(def))
+        if (ir != null && ir.Units.Count == 1)
         {
-            loop.OnPlayerBuilt();
-            FloatText(plot.transform.position + Vector3.up * 3f, def.name + "!", Palette.Gold);
+            var u = ir.Units[0];
+            single = true; h = u.Health; name = u.displayName; icon = KindColor(u);
+            if (u.Def != null) portrait = u.Def.icon;
+            sub = "Engländer";
+            if (u is Peasant p) status = p.Status;
+            else status = u.Order == OrderType.Move ? "Marschiert" : u.Order == OrderType.AttackMove ? "Greift an (Marsch)" : u.Order == OrderType.Attack ? "Greift an" : "Bereit";
+            status += $"\nSchaden {u.damage:0} · Reichweite {u.attackRange:0.#}";
         }
-        else loop.AddGold(def.cost);
+        else if (ir != null && ir.Focus != null)
+        {
+            h = ir.Focus;
+            single = true;
+            string side = h.team == Team.Ally ? "Engländer" : "Franzosen";
+            sub = side;
+            var b = h.GetComponent<Building>();
+            var castle = h.GetComponent<Castle>();
+            var unit = h.GetComponent<Unit>();
+            var tr = h.GetComponent<Trainer>();
+            if (castle) { name = "Haupthaus"; icon = Palette.TeamColor(h.team); portrait = art.castle; status = h.team == Team.Ally ? "Bildet Knechte aus. Hier wird Gold abgeliefert." : "Fällt es, ist der Aal unser."; }
+            else if (b && b.Def != null)
+            {
+                name = b.Def.name; icon = b.Def.iconColor; portrait = b.Def.icon;
+                if (b.UnderConstruction)
+                {
+                    status = $"Im Bau: {Mathf.RoundToInt(b.Progress * 100f)} %";
+                    infoProgressBack.gameObject.SetActive(true);
+                    SetFill(infoProgressFill, b.Progress);
+                }
+                else if (b.IsMine) status = b.Deposit ? $"Gold im Berg: {b.Deposit.amount}" : "";
+                else if (b.IsLumberHut) status = "Hier wird Holz abgeliefert.";
+                else status = b.Def.blurb;
+            }
+            else if (unit) { name = unit.displayName; icon = KindColor(unit); if (unit.Def != null) portrait = unit.Def.icon; status = h.team == Team.Ally ? "" : "Ein Feind."; }
+            else if (h.GetComponent<Tower>()) { name = "Wehrturm"; icon = Palette.Stone; status = "Nur Katapulte richten hier wirklich etwas aus."; }
+            if (tr != null && h.team == Team.Ally && (b == null || !b.UnderConstruction))
+            {
+                for (int i = 0; i < tr.Queue.Count && i < queueIcons.Count; i++)
+                {
+                    queueIcons[i].gameObject.SetActive(true);
+                    var qs = tr.Queue[i].icon;
+                    queuePics[i].sprite = qs ? qs : white;
+                    queuePics[i].color = qs ? Color.white : tr.Queue[i].iconColor;
+                    queueLabels[i].text = qs ? "" : Initials(tr.Queue[i].name);
+                }
+                if (tr.Queue.Count > 0)
+                {
+                    infoProgressBack.gameObject.SetActive(true);
+                    SetFill(infoProgressFill, tr.Progress);
+                    status = tr.Blocked ? "Zu viele Einheiten! Ausbildung wartet." : $"Bildet aus: {tr.Queue[0].name}";
+                }
+            }
+        }
+        else if (ir != null && ir.Deposit != null)
+        {
+            single = true; name = "Goldvorkommen"; icon = Palette.Gold; sub = "Neutral"; portrait = art.deposit;
+            var d = ir.Deposit;
+            status = $"Gold: {d.amount}\n" + (d.Mine ? (d.Mine.Team == Team.Ally ? "Unsere Mine steht hier." : "Die Franzosen schürfen hier.") : "Ein Knecht kann hier eine Goldmine bauen.");
+        }
+        SetSingle(single);
+        if (!single) return;
+        infoName.text = name;
+        infoSub.text = sub;
+        infoIcon.sprite = portrait ? portrait : white;
+        infoIcon.color = portrait ? Color.white : icon;
+        infoStatus.text = status;
+        if (h != null)
+        {
+            SetFill(infoHpFill, h.Fraction);
+            infoHpFill.color = Palette.TeamColor(h.team);
+            infoHp.text = $"{Mathf.CeilToInt(h.Current)} / {Mathf.CeilToInt(h.max)}";
+        }
+        infoHpFill.transform.parent.gameObject.SetActive(h != null);
+        infoHp.gameObject.SetActive(h != null);
+    }
+
+    void SetSingle(bool on)
+    {
+        portraitSlot.gameObject.SetActive(on);
+        infoIcon.gameObject.SetActive(on);
+        infoName.gameObject.SetActive(on);
+        infoSub.gameObject.SetActive(on);
+        infoStatus.gameObject.SetActive(on);
+        infoHp.gameObject.SetActive(on);
+        infoHpFill.transform.parent.gameObject.SetActive(on);
     }
 
     // ------------------------------------------------------------------ state
     void OnState(RunState s)
     {
-        StartCoroutine(Ease.Tween(0.3f, t => fade.color = Palette.WithAlpha(Palette.Shadow, 0.5f * (1f - t)), Ease.OutCubic));
+        StartCoroutine(Ease.Tween(0.3f, t => fade.color = Palette.WithAlpha(PaperC, 0.5f * (1f - t)), Ease.OutCubic));
         Show(titleGroup, s == RunState.Ready);
         Show(hudGroup, s == RunState.Running || s == RunState.Paused);
         Show(pauseGroup, s == RunState.Paused);
         Show(endGroup, s == RunState.Won || s == RunState.Lost);
-        if (s != RunState.Running) CloseBuildMenu();
 
         if (s == RunState.Won || s == RunState.Lost)
         {
             var loop = GameLoop.Instance;
             bool won = s == RunState.Won;
             endTitle.text = won ? "DER AAL IST UNSER!" : "SIE IST EINE EX-BURG.";
-            endTitle.color = won ? Palette.Gold : Palette.Enemy;
-            endSub.text = won ? "Die Feindesburg liegt in Trümmern. Halleluja!" : "Hinüber. Ganz und gar. Da hilft auch kein Rütteln mehr.";
+            endTitle.color = won ? Ochre : Rubric;
+            endSub.text = won ? "Das Haupthaus der Franzosen liegt in Trümmern. Halleluja!" : "Hinüber. Ganz und gar. Da hilft auch kein Rütteln mehr.";
             endStats.text = $"Zeit {FormatTime(loop.RunTime)}   ·   Besiegte Feinde: {loop.Kills}   ·   Gebäude gebaut: {loop.BuildingsBuilt}";
             endRecord.text = "";
-            StartCoroutine(Milestone(endTitle.transform, won ? Palette.Gold : Palette.Enemy));
+            StartCoroutine(Milestone(endTitle.transform, won ? PaperC : Palette.Enemy));
             Sfx.Play(won ? "fanfare" : "horn", 0.9f, 0f);
             if (won) Fx.Instance?.Burst(loop.enemyCastle.transform.position + Vector3.up * 5f, Palette.Gold, 60, 8f, 0.4f);
         }
@@ -311,8 +589,8 @@ public class Hud : MonoBehaviour
     IEnumerator Opening()
     {
         yield return new WaitForSeconds(0.6f);
-        yield return Line("ENGLÄNDER:  „Gebt uns den Heiligen Gral!“", Palette.Ally, 2.4f);
-        yield return Line("FRANZOSEN:  „Die wollen unseren Heiligen Aal!“", Palette.Enemy, 2.6f);
+        yield return Line("Engländer:  „Gebt uns den Heiligen Gral!“", BlueInk, 2.4f);
+        yield return Line("Franzosen:  „Die wollen unseren Heiligen Aal!“", RedInk, 2.6f);
     }
 
     IEnumerator Line(string text, Color color, float seconds)
@@ -339,46 +617,56 @@ public class Hud : MonoBehaviour
         var loop = GameLoop.Instance;
         if (loop == null) return;
 
-        goldShown = Mathf.MoveTowards(goldShown, loop.Gold, Mathf.Max(30f, Mathf.Abs(loop.Gold - goldShown) * 6f) * Time.unscaledDeltaTime);
+        int g = loop.Gold(Team.Ally), w = loop.Wood(Team.Ally);
+        goldShown = Mathf.MoveTowards(goldShown, g, Mathf.Max(30f, Mathf.Abs(g - goldShown) * 6f) * Time.unscaledDeltaTime);
+        woodShown = Mathf.MoveTowards(woodShown, w, Mathf.Max(30f, Mathf.Abs(w - woodShown) * 6f) * Time.unscaledDeltaTime);
         goldText.text = Mathf.RoundToInt(goldShown).ToString();
+        woodText.text = Mathf.RoundToInt(woodShown).ToString();
+        int units = loop.UnitCount(Team.Ally);
+        foodText.text = $"{units}/{loop.maxUnitsPerTeam}";
+        foodText.color = units >= loop.maxUnitsPerTeam ? RedInk : BlueInk;
 
-        troopsText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(Palette.Ally)}>ENGLÄNDER {loop.UnitCount(Team.Ally)}</color>   ·   <color=#{ColorUtility.ToHtmlStringRGB(Palette.Enemy)}>FRANZOSEN {loop.UnitCount(Team.Enemy)}</color>";
+        troopsText.text = $"<color=#{ColorUtility.ToHtmlStringRGB(BlueInk)}>Engländer {units}</color>   ·   <color=#{ColorUtility.ToHtmlStringRGB(RedInk)}>Franzosen {loop.UnitCount(Team.Enemy)}</color>";
         timeText.text = $"Zeit {FormatTime(loop.RunTime)}";
 
         float k = 1f - Mathf.Exp(-10f * Time.unscaledDeltaTime);
         if (loop.playerCastle) allyShown = Mathf.Lerp(allyShown, loop.playerCastle.Health.Fraction, k);
         if (loop.enemyCastle) enemyShown = Mathf.Lerp(enemyShown, loop.enemyCastle.Health.Fraction, k);
-        if (loop.hero) heroShown = Mathf.Lerp(heroShown, loop.hero.Health.Fraction, k);
-        allyFill.fillAmount = allyShown;
-        enemyFill.fillAmount = enemyShown;
-        heroFill.fillAmount = heroShown;
+        SetFill(allyFill, allyShown);
+        SetFill(enemyFill, enemyShown);
 
-        if (loop.hero)
-        {
-            var h = loop.hero;
-            float cd = h.GrenadeCooldownLeft;
-            bool aiming = InputRouter.Instance != null && InputRouter.Instance.Aiming;
-            grenadeCd.fillAmount = h.IsDead ? 1f : h.Throwing ? 1f : cd / Mathf.Max(0.01f, h.grenadeCooldown);
-            grenadeCdText.text = h.Throwing || aiming ? "" : cd > 0f ? Mathf.CeilToInt(cd).ToString() : "";
-            float pulse = h.GrenadeReady ? 0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 5f) : 0.25f;
-            grenadeFrame.color = Palette.WithAlpha(Palette.Gold, aiming ? 1f : pulse);
-        }
-
-        if (heroDownUntil > 0f)
-        {
-            float left = heroDownUntil - Time.time;
-            heroDownText.text = left > 0f ? $"HELD BESIEGT · ZURÜCK IN {Mathf.CeilToInt(left)} S" : "";
-        }
         noticeText.alpha = Mathf.Clamp01((noticeUntil - Time.unscaledTime) / 0.4f);
 
         if (titleGroup.alpha > 0.5f)
-            titlePrompt.alpha = Mathf.Lerp(0.5f, 1f, 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2f * Mathf.PI / 1.6f));
-
-        if (BuildMenuOpen)
         {
-            menuGoldText.text = $"GOLD {loop.Gold}";
-            foreach (var c in cards) c.button.interactable = loop.Gold >= c.def.cost;
-            if (menuPlot == null || !menuPlot.CanBuild) CloseBuildMenu();
+            titlePrompt.alpha = Mathf.Lerp(0.5f, 1f, 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 2f * Mathf.PI / 1.6f));
+            if (titleEel)
+            {
+                // the eel wriggles like a cut-out pushed about on a stick
+                float t = Time.unscaledTime;
+                titleEel.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(t * 1.7f) * 2.5f);
+                titleEel.anchoredPosition = new Vector2(Mathf.Sin(t * 0.6f) * 18f, -225f + Mathf.Sin(t * 2.3f) * 7f);
+                titleEel.localScale = new Vector3(1f + Mathf.Sin(t * 2.9f) * 0.015f, 1f - Mathf.Sin(t * 2.9f) * 0.02f, 1f);
+            }
+        }
+
+        var ir = InputRouter.Instance;
+        if (hudGroup.alpha > 0.5f)
+        {
+            UpdateBottom(loop);
+            hintText.text = ir != null && ir.ModeHint != null ? ir.ModeHint : "";
+            hintText.color = Rubric;
+            bool drag = ir != null && ir.Dragging;
+            dragBox.enabled = drag;
+            if (drag)
+            {
+                var r = ir.DragRect;
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(root, r.min, null, out var a);
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(root, r.max, null, out var b2);
+                dragBox.rectTransform.anchorMin = dragBox.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+                dragBox.rectTransform.anchoredPosition = a;
+                dragBox.rectTransform.sizeDelta = b2 - a;
+            }
         }
 
         var e = hitEdge.color;
@@ -398,7 +686,7 @@ public class Hud : MonoBehaviour
     public void Notice(string text, Color color)
     {
         noticeText.text = text;
-        noticeText.color = color;
+        noticeText.color = Inked(color);
         noticeUntil = Time.unscaledTime + 2.4f;
     }
 
@@ -415,16 +703,16 @@ public class Hud : MonoBehaviour
         f.rise = rise;
         f.text.text = text;
         f.text.fontSize = bubble ? 26 : 34;
-        f.text.color = bubble ? Palette.Shadow : color;
-        f.text.outlineWidth = bubble ? 0f : 0.18f;
+        f.text.color = bubble ? InkC : Inked(color);
+        f.text.outlineWidth = bubble ? 0f : 0.22f;
         f.back.enabled = bubble;
         if (bubble)
         {
-            f.back.color = Palette.WithAlpha(Palette.Snow, 0.95f);
-            f.back.rectTransform.sizeDelta = new Vector2(f.text.GetPreferredValues(text).x + 30f, 44f);
+            f.back.color = Color.white;
+            f.back.rectTransform.sizeDelta = new Vector2(f.text.GetPreferredValues(text).x + 40f, 58f);
             f.edge.enabled = true;
-            f.edge.color = color;
-            f.edge.rectTransform.sizeDelta = new Vector2(f.back.rectTransform.sizeDelta.x, 6f);
+            f.edge.color = Inked(color);
+            f.edge.rectTransform.sizeDelta = new Vector2(f.back.rectTransform.sizeDelta.x - 36f, 3f);
         }
         else f.edge.enabled = false;
         f.text.gameObject.SetActive(true);
@@ -437,18 +725,17 @@ public class Hud : MonoBehaviour
         var rt = (RectTransform)holder.transform;
         rt.SetParent(floaterLayer, false);
         rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
-        var back = Img(rt, "Back", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(100, 44), Palette.Snow);
+        var back = Spr(rt, "Back", art.bubble ? art.bubble : art.barFill, new Vector2(0.5f, 0.5f), new Vector2(0, 4), new Vector2(100, 58), Color.white);
         back.raycastTarget = false;
-        var edge = Img(rt, "Edge", new Vector2(0.5f, 0.5f), new Vector2(0, -22), new Vector2(100, 6), Palette.Ally);
+        var edge = Img(rt, "Edge", new Vector2(0.5f, 0.5f), new Vector2(0, -15), new Vector2(100, 3), Palette.Ally);
         edge.raycastTarget = false;
         var text = Text(rt, "Text", "", 30, Palette.Gold, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(600, 50));
         return new Floater { text = text, back = back, edge = edge };
     }
 
-    // One bar over everything alive that can be hit: units, buildings, towers,
-    // castles and the hero. English blue, French red, the hero green and larger
-    // (as in LoL). Dark frame, a pale trail that drains after a hit, a tick per
-    // 25 HP on units, and a gold frame on the hero's current target.
+    // One bar over everything alive that can be hit: English blue, French red.
+    // Units show theirs when hurt or selected (with a green frame), buildings
+    // always. A pale trail drains after a hit, a tick marks every 25 HP on units.
     void UpdateHealthBars()
     {
         var loop = GameLoop.Instance;
@@ -458,12 +745,18 @@ public class Hud : MonoBehaviour
         barLayer.gameObject.SetActive(show);
         if (!show) return;
         barFrame++;
-        var target = loop.hero ? loop.hero.AttackTarget : null;
-        var heroH = loop.hero ? loop.hero.Health : null;
+        selectedSet.Clear();
+        var ir = InputRouter.Instance;
+        if (ir != null)
+        {
+            foreach (var u in ir.Units) if (u) selectedSet.Add(u.Health);
+            if (ir.Focus) selectedSet.Add(ir.Focus);
+        }
         foreach (var h in Health.All)
         {
             if (h.IsDead) continue;
-            bool isHero = h == heroH;
+            bool selected = selectedSet.Contains(h);
+            if (!h.isStructure && !selected && h.Fraction >= 0.999f) continue;
             bool isCastle = h.isStructure && h.radius >= 4f;
             if (!hpBars.TryGetValue(h, out var b)) { b = hpBarPool.Count > 0 ? hpBarPool.Pop() : NewHpBar(); hpBars[h] = b; b.trail01 = h.Fraction; SetupTicks(b, h); }
             b.seen = barFrame;
@@ -472,14 +765,14 @@ public class Hud : MonoBehaviour
             b.rt.gameObject.SetActive(true);
             RectTransformUtility.ScreenPointToLocalPointInRectangle(root, sp, null, out var local);
             b.rt.anchoredPosition = local;
-            float w = isHero ? 104f : isCastle ? 170f : h.isStructure ? 120f : 70f;
-            b.rt.sizeDelta = new Vector2(w, isHero ? 15f : h.isStructure ? 13f : 11f);
+            float w = isCastle ? 170f : h.isStructure ? 120f : 64f;
+            b.rt.sizeDelta = new Vector2(w, h.isStructure ? 13f : 10f);
             float f = h.Fraction;
             b.trail01 = f >= b.trail01 ? f : Mathf.MoveTowards(b.trail01, f, Time.deltaTime * 0.8f);
             b.fill.fillAmount = f;
             b.trail.fillAmount = b.trail01;
-            b.fill.color = isHero ? HeroGreen : Palette.TeamColor(h.team);
-            b.frame.color = h == target ? Palette.Gold : Palette.WithAlpha(Palette.Shadow, 0.9f);
+            b.fill.color = Palette.TeamColor(h.team);
+            b.frame.color = selected ? Rubric : Palette.WithAlpha(InkC, 0.92f);
             for (int i = 0; i < b.ticks.Length; i++)
                 if (b.ticks[i].enabled)
                     b.ticks[i].rectTransform.anchoredPosition = new Vector2(((i + 1) * HpPerTick / h.max - 0.5f) * (w - 4f), 0f);
@@ -491,8 +784,7 @@ public class Hud : MonoBehaviour
             var b = hpBars[h];
             b.rt.gameObject.SetActive(false);
             hpBars.Remove(h);
-            barHeights.Remove(h);
-            measuredStable.Remove(h);
+            if (h == null || h.IsDead) { barHeights.Remove(h); measuredStable.Remove(h); }
             hpBarPool.Push(b);
         }
     }
@@ -520,12 +812,12 @@ public class Hud : MonoBehaviour
     HpBar NewHpBar()
     {
         var b = new HpBar();
-        b.frame = Img(barLayer, "HpBar", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(70, 11), Palette.Shadow);
+        b.frame = Img(barLayer, "HpBar", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(70, 11), InkC);
         b.frame.raycastTarget = false;
         b.rt = b.frame.rectTransform;
-        var back = Img(b.rt, "Back", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Iron, 0.95f), stretch: true);
+        var back = Img(b.rt, "Back", Vector2.zero, Vector2.zero, Vector2.zero, new Color(0.88f, 0.82f, 0.7f, 1f), stretch: true);
         back.rectTransform.offsetMin = new Vector2(2, 2); back.rectTransform.offsetMax = new Vector2(-2, -2);
-        b.trail = Img(back.transform, "Trail", Vector2.zero, Vector2.zero, Vector2.zero, Palette.WithAlpha(Palette.Snow, 0.85f), stretch: true);
+        b.trail = Img(back.transform, "Trail", Vector2.zero, Vector2.zero, Vector2.zero, new Color(0.72f, 0.62f, 0.45f, 1f), stretch: true);
         b.fill = Img(back.transform, "Fill", Vector2.zero, Vector2.zero, Vector2.zero, Palette.Enemy, stretch: true);
         foreach (var im in new[] { back, b.trail, b.fill }) im.raycastTarget = false;
         b.trail.type = b.fill.type = Image.Type.Filled;
@@ -533,7 +825,7 @@ public class Hud : MonoBehaviour
         b.ticks = new Image[8];
         for (int i = 0; i < b.ticks.Length; i++)
         {
-            var t = Img(back.transform, "Tick", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1.5f, 6f), Palette.WithAlpha(Palette.Shadow, 0.8f));
+            var t = Img(back.transform, "Tick", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1.5f, 6f), Palette.WithAlpha(InkC, 0.75f));
             t.raycastTarget = false;
             b.ticks[i] = t;
         }
@@ -574,7 +866,7 @@ public class Hud : MonoBehaviour
             holder.anchoredPosition = local;
             float alpha = f.rise ? 1f - k * k : Mathf.Clamp01((1f - k) / 0.2f);
             f.text.alpha = alpha;
-            if (f.back.enabled) f.back.color = Palette.WithAlpha(Palette.Snow, 0.95f * alpha);
+            if (f.back.enabled) f.back.color = Palette.WithAlpha(Color.white, alpha);
             if (f.edge.enabled) f.edge.color = Palette.WithAlpha(f.edge.color, alpha);
             holder.localScale = Vector3.one * (k < 0.12f ? Ease.OutBack(k / 0.12f) : 1f);
         }
@@ -590,19 +882,6 @@ public class Hud : MonoBehaviour
         var c = hitEdge.color;
         c.a = Mathf.Max(c.a, 0.18f);
         hitEdge.color = c;
-    }
-
-    public void FlashHeroHit()
-    {
-        var c = hitEdge.color;
-        c.a = Mathf.Max(c.a, 0.06f);
-        hitEdge.color = c;
-    }
-
-    public void SetHeroDown(bool down, float seconds)
-    {
-        heroDownUntil = down ? Time.time + seconds : 0f;
-        if (!down) heroDownText.text = "";
     }
 
     public void SetRecord(string text) => endRecord.text = text;
@@ -628,13 +907,62 @@ public class Hud : MonoBehaviour
 
     RectTransform Panel(Transform parent, string name, Vector2 anchor, Vector2 pos, Vector2 size, Color c)
     {
-        var img = Img(parent, name, anchor, pos, size, c);
+        var img = art.panel ? Spr(parent, name, art.panel, anchor, pos, size, Color.white) : Img(parent, name, anchor, pos, size, c);
         img.rectTransform.pivot = anchor;
         img.rectTransform.anchoredPosition = pos;
-        // thin gold rule along the top edge: a deliberate frame, not a default box
-        var rule = Img(img.transform, "Rule", new Vector2(0.5f, 1), new Vector2(0, -2), new Vector2(size.x, 4), Palette.WithAlpha(Palette.Gold, 0.8f));
-        rule.raycastTarget = false;
         return img.rectTransform;
+    }
+
+    // An image with one of the HUD sprites; frames with a border are 9-sliced.
+    Image Spr(Transform parent, string name, Sprite sprite, Vector2 anchor, Vector2 pos, Vector2 size, Color c, bool stretch = false)
+    {
+        var img = Img(parent, name, anchor, pos, size, c, stretch);
+        if (sprite)
+        {
+            img.sprite = sprite;
+            if (sprite.border.sqrMagnitude > 0f) { img.type = Image.Type.Sliced; img.pixelsPerUnitMultiplier = 1f; }
+        }
+        return img;
+    }
+
+    static void Inset(Image img, float px)
+    {
+        img.rectTransform.offsetMin = new Vector2(px, px);
+        img.rectTransform.offsetMax = new Vector2(-px, -px);
+    }
+
+    void Icon(RectTransform parent, Sprite sprite, Vector2 pos, float size)
+    {
+        var img = Img(parent, "Icon", new Vector2(0, 0.5f), pos, new Vector2(size, size), sprite ? Color.white : Palette.Gold);
+        if (sprite) img.sprite = sprite;
+        img.raycastTarget = false;
+    }
+
+    // Rounded track with a sliced fill that is sized by its anchors (a filled
+    // Image would squash the rounded ends).
+    Image BarWidget(Transform parent, Vector2 anchor, Vector2 pos, Vector2 size, Color fillColor)
+    {
+        var track = Spr(parent, "BarTrack", art.bar, anchor, pos, size, art.bar ? Color.white : Palette.WithAlpha(Palette.Iron, 0.95f));
+        track.raycastTarget = false;
+        var fill = Spr(track.transform, "Fill", art.barFill, Vector2.zero, Vector2.zero, Vector2.zero, fillColor, stretch: true);
+        float pad = Mathf.Clamp(size.y * 0.14f, 2f, 4f);
+        Inset(fill, pad);
+        fill.raycastTarget = false;
+        return fill;
+    }
+
+    static void SetFill(Image fill, float f)
+    {
+        f = Mathf.Clamp01(f);
+        var rt = fill.rectTransform;
+        rt.anchorMax = new Vector2(f, 1f);
+        fill.enabled = f > 0.002f;
+    }
+
+    Image CastleBar(RectTransform parent, string label, float y, Color fillColor)
+    {
+        Text(parent, label, label, 24, InkC, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(118, y), new Vector2(170, 34));
+        return BarWidget(parent, new Vector2(0, 1), new Vector2(318, y), new Vector2(240, 26), fillColor);
     }
 
     Image Img(Transform parent, string name, Vector2 anchor, Vector2 pos, Vector2 size, Color c, bool stretch = false)
@@ -674,43 +1002,41 @@ public class Hud : MonoBehaviour
         t.fontSize = size;
         t.color = c;
         t.alignment = align;
-        t.fontStyle = FontStyles.Bold;
-        t.characterSpacing = 3;
+        t.fontStyle = paperFont ? FontStyles.Normal : FontStyles.Bold;
+        t.characterSpacing = 1;
         t.raycastTarget = false;
         t.textWrappingMode = TextWrappingModes.NoWrap;
-        t.outlineWidth = 0.18f;
-        t.outlineColor = Palette.Shadow;
+        t.outlineWidth = 0.14f;
+        t.outlineColor = PaperC;
         return t;
     }
 
-    Image Bar(RectTransform parent, string label, Vector2 pos, Color fillColor)
+    static void Quit()
     {
-        Text(parent, label, label, 20, Palette.TextLight, TextAlignmentOptions.Left, new Vector2(0, 1), new Vector2(100, pos.y), new Vector2(170, 34));
-        var back = Img(parent, label + "Back", new Vector2(0, 1), new Vector2(295, pos.y), new Vector2(220, 22), Palette.WithAlpha(Palette.Iron, 0.95f));
-        var fill = Img(back.transform, "Fill", Vector2.zero, Vector2.zero, Vector2.zero, fillColor, stretch: true);
-        fill.type = Image.Type.Filled; // needs a sprite, which Img sets
-        fill.fillMethod = Image.FillMethod.Horizontal;
-        fill.fillAmount = 1f;
-        return fill;
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
     }
 
     void Button(Transform parent, string label, Vector2 pos, Color c, System.Action onClick)
     {
-        var img = Img(parent, label, new Vector2(0.5f, 0.5f), pos, new Vector2(380, 72), c);
+        var img = Spr(parent, label, art.button, new Vector2(0.5f, 0.5f), pos, new Vector2(400, 78), Color.Lerp(Color.white, c, 0.35f));
         var b = img.gameObject.AddComponent<Button>();
         var colors = b.colors;
         colors.normalColor = Color.white;
-        colors.highlightedColor = Color.Lerp(Color.white, Palette.Gold, 0.35f);
-        colors.pressedColor = Color.Lerp(Color.white, Palette.Shadow, 0.3f);
+        colors.highlightedColor = new Color(1f, 0.93f, 0.8f, 1f);
+        colors.pressedColor = new Color(0.8f, 0.72f, 0.6f, 1f);
         colors.selectedColor = Color.white;
         b.colors = colors;
         b.onClick.AddListener(() => { Sfx.Play("click", 0.7f, 0f); onClick(); });
-        Text(img.transform, "Label", label, 30, Palette.TextLight, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(370, 60));
+        Text(img.transform, "Label", label, 34, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(370, 60));
     }
 
     void Slider(RectTransform parent, string label, Vector2 pos, float value, System.Action<float> onChange)
     {
-        Text(parent, label, label, 24, Palette.TextLight, TextAlignmentOptions.Left, new Vector2(0.5f, 0.5f), pos + new Vector2(-170, 0), new Vector2(180, 36));
+        Text(parent, label, label, 28, InkC, TextAlignmentOptions.Left, new Vector2(0.5f, 0.5f), pos + new Vector2(-170, 0), new Vector2(180, 36));
         var go = DefaultControls.CreateSlider(new DefaultControls.Resources());
         var rt = (RectTransform)go.transform;
         rt.SetParent(parent, false);
@@ -719,8 +1045,11 @@ public class Hud : MonoBehaviour
         rt.anchoredPosition = pos + new Vector2(90, 0);
         foreach (var img in go.GetComponentsInChildren<Image>(true))
         {
-            img.sprite = white;
-            img.color = img.name == "Fill" ? Palette.Gold : img.name == "Handle" ? Palette.AllyLight : Palette.WithAlpha(Palette.Stone, 0.9f);
+            bool handle = img.name == "Handle", fillPart = img.name == "Fill";
+            var sp = handle ? art.badge : fillPart ? art.barFill : art.bar;
+            img.sprite = sp ? sp : white;
+            img.type = sp && sp.border.sqrMagnitude > 0f ? Image.Type.Sliced : Image.Type.Simple;
+            img.color = fillPart ? Rubric : Color.white;
         }
         var s = go.GetComponent<Slider>();
         s.value = value;

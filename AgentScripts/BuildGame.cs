@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Unity.AI.Navigation;
 using Unity.Cinemachine;
 using UnityEditor;
@@ -10,9 +11,10 @@ using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
 // Builds the whole "Heiliger Aal" scene (Assets/Scenes/Main.unity) from code:
-// light, post, cameras, meadow with winding path, dense forest, flowers, cloud
-// shadows, both castles, 4 plots per side, 6 building and 6 unit templates
-// (with dark inverted-hull outlines and team tinting), hero, effects, HUD, NavMesh.
+// light, post, cameras, an engraved meadow with a winding road, dense forest
+// (front rows can be chopped), flowers, cloud shadows, both Haupthäuser, gold
+// veins, 9 building and 7 unit templates, the RTS camera, effects, HUD, NavMesh.
+// Everything visible is a paper cut-out painted by Assets/Editor/PaperArt.cs.
 // Re-runnable. Run: unity command script run --file AgentScripts/BuildGame.cs --entry BuildGame.All
 public static class BuildGame
 {
@@ -20,11 +22,14 @@ public static class BuildGame
     const string MatDir = "Assets/Art/Materials";
     const string MeshDir = "Assets/Art/Meshes";
     const int UnitLayer = 2; // "Ignore Raycast": never blocks clicks or the NavMesh bake
+    // the playable meadow: x in [-HX, HX], z in [-HZ, HZ]; forest beyond
+    const float HX = 75f, HZ = 32f, CastleX = 66f;
+    const float CamPitch = 50f;
 
     static System.Random rng;
     static Mesh cone, cone6, pyramid, prism, flatQuad, torus;
     static Texture2D soft;
-    static Material outlineMat;
+    static Material outlineMat, pupilMat, ghostMat;
     static readonly HashSet<Material> noHull = new HashSet<Material>();
     static readonly List<Renderer> teamParts = new List<Renderer>();
     static readonly List<Renderer> stoneParts = new List<Renderer>();
@@ -46,6 +51,7 @@ public static class BuildGame
             TMPro.TMP_PackageResourceImporter.ImportResources(true, false, false);
 
         MakeAssets();
+        PaperArt.Begin();
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
         Lighting();
         var titleCam = Cameras();
@@ -57,8 +63,8 @@ public static class BuildGame
         templates.SetParent(gameplay, false);
         templates.gameObject.SetActive(false);
 
-        var playerCastle = BuildCastle(gameplay, Team.Ally, new Vector3(-44f, 0f, 0f));
-        var enemyCastle = BuildCastle(gameplay, Team.Enemy, new Vector3(44f, 0f, 0f));
+        var playerCastle = BuildCastle(gameplay, Team.Ally, new Vector3(-CastleX, 0f, 0f));
+        var enemyCastle = BuildCastle(gameplay, Team.Enemy, new Vector3(CastleX, 0f, 0f));
 
         var rabbit = RabbitTemplate(templates);
         var knight = KnightTemplate(templates);
@@ -66,71 +72,102 @@ public static class BuildGame
         var monk = MonkTemplate(templates);
         var catapult = CatapultTemplate(templates);
         var prophet = ProphetTemplate(templates);
+        var peasant = PeasantTemplate(templates);
 
+        var worker = U("Knecht", "Schürft Gold, hackt Holz, baut alles. Kämpft nur, wenn's sein muss.", 50, 0, 11f, Palette.Skin, peasant);
+        var units = new[]
+        {
+            U("Weißer Hase", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 45, 0, 9f, Palette.Snow, rabbit),
+            U("Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 75, 15, 13f, Palette.Hay, rider),
+            U("Schwarzer Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 120, 30, 20f, Palette.StoneCool, knight),
+            U("Granatenmönch", "Zählt bis drei (ungefähr). Flächenschaden.", 100, 40, 18f, Palette.Gold, monk),
+            U("Katapult", "Einzige echte Waffe gegen Türme. Manchmal fliegt eine Kuh.", 150, 70, 26f, Palette.Wood, catapult),
+            U("Prophet", "Predigt feindliche Truppen auf deine Seite.", 130, 50, 24f, Palette.Flower2, prophet),
+        };
         var defs = new[]
         {
-            Def("Hasenbau", "Weiße Hasen", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 60, 13f, Palette.Snow, BuildingTemplate(templates, "Hasenbau", Hasenbau, 300f), rabbit, 2),
-            Def("Stall", "Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 80, 14f, Palette.Hay, BuildingTemplate(templates, "Stall", Stall, 340f), rider),
-            Def("Ritterhalle", "Schwarze Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 100, 19f, Palette.StoneCool, BuildingTemplate(templates, "Ritterhalle", Ritterhalle, 380f), knight),
-            Def("Kapelle", "Granatenmönche", "Zählen bis drei (ungefähr). Flächenschaden.", 120, 22f, Palette.Gold, BuildingTemplate(templates, "Kapelle", Kapelle, 340f), monk),
-            Def("Werkstatt", "Katapulte", "Einzige echte Waffe gegen Türme. Manchmal fliegt eine Kuh.", 130, 24f, Palette.Wood, BuildingTemplate(templates, "Werkstatt", Werkstatt, 340f), catapult),
-            Def("Sternenstall", "Propheten", "Predigt feindliche Truppen auf deine Seite.", 150, 28f, Palette.Flower2, BuildingTemplate(templates, "Sternenstall", Sternenstall, 300f), prophet),
+            B("Goldmine", "Nur auf einem Goldvorkommen. Knechte tragen das Gold zum Haupthaus.", 120, 0, 16f, BuildingKind.Mine, Palette.Gold, BuildingTemplate(templates, "Goldmine", Goldmine, 700f, 2.6f, 4.0f), -1, 2.6f),
+            B("Holzhütte", "Nur am Waldrand. Hier liefern die Knechte ihr Holz ab.", 90, 0, 14f, BuildingKind.LumberHut, Palette.Wood, BuildingTemplate(templates, "Holzhuette", Holzhuette, 500f, 2.4f, 3.4f), -1, 2.4f),
+            B("Hasenbau", "Bildet Weiße Hasen aus.", 100, 40, 22f, BuildingKind.Production, Palette.Snow, BuildingTemplate(templates, "Hasenbau", Hasenbau, 450f), 0),
+            B("Stall", "Bildet Steckenpferd-Reiter aus.", 120, 60, 24f, BuildingKind.Production, Palette.Hay, BuildingTemplate(templates, "Stall", Stall, 500f), 1),
+            B("Ritterhalle", "Bildet Schwarze Ritter aus.", 160, 90, 30f, BuildingKind.Production, Palette.StoneCool, BuildingTemplate(templates, "Ritterhalle", Ritterhalle, 600f), 2),
+            B("Kapelle", "Bildet Granatenmönche aus.", 160, 90, 30f, BuildingKind.Production, Palette.Gold, BuildingTemplate(templates, "Kapelle", Kapelle, 500f), 3),
+            B("Werkstatt", "Baut Katapulte.", 190, 120, 34f, BuildingKind.Production, Palette.Wood, BuildingTemplate(templates, "Werkstatt", Werkstatt, 500f), 4),
+            B("Sternenstall", "Bildet Propheten aus.", 200, 120, 34f, BuildingKind.Production, Palette.Flower2, BuildingTemplate(templates, "Sternenstall", Sternenstall, 450f), 5),
+            B("Wachturm", "Schießt mit der Armbrust auf Feinde in der Nähe. Nur Katapulte richten viel gegen ihn aus.", 130, 80, 28f, BuildingKind.Tower, Palette.Stone, TowerTemplate(templates), -1, 1.9f),
         };
+        foreach (var d in defs)
+        {
+            var tr = d.template.GetComponent<Trainer>();
+            if (d.trains >= 0) tr.options = new[] { units[d.trains] };
+            else Object.DestroyImmediate(tr);
+        }
+        foreach (var c in new[] { playerCastle, enemyCastle })
+        {
+            var tr = c.gameObject.AddComponent<Trainer>();
+            tr.options = new[] { worker };
+            var door = new GameObject("Door").transform;
+            door.SetParent(c.transform, false);
+            door.localPosition = new Vector3(0, 0, 7.2f);
+            tr.door = door;
+        }
 
-        var plots = new GameObject("Plots").transform;
-        plots.SetParent(gameplay, false);
-        var allyPlots = new List<Plot>();
-        var enemyPlots = new List<Plot>();
-        foreach (var x in new[] { 34.5f, 26.5f })
-            foreach (var z in new[] { 8f, -8f })
-            {
-                allyPlots.Add(BuildPlot(plots, Team.Ally, new Vector3(-x, 0f, z)));
-                enemyPlots.Add(BuildPlot(plots, Team.Enemy, new Vector3(x, 0f, z)));
-            }
+        // gold veins (point-symmetric): one by each Haupthaus, one further out by a
+        // grove on each side, two contested near the middle
+        var veins = new GameObject("GoldDeposits").transform;
+        veins.SetParent(gameplay, false);
+        GoldDeposit firstVein = null;
+        foreach (var (pos, amount) in new[] { (new Vector3(-57f, 0f, 14f), 3000), (new Vector3(-34f, 0f, -21f), 2500), (new Vector3(-6f, 0f, 21f), 2000) })
+        {
+            var dv = BuildDeposit(veins, pos, amount);
+            if (firstVein == null) firstVein = dv;
+            BuildDeposit(veins, -pos, amount);
+        }
+        var hudArt = new HudArt();
+        MakeHudArt(hudArt, playerCastle, firstVein, worker, units, defs);
 
-        // gold crystals removed: gold only for last hits
-        // two defence towers per side, flanking the path in front of each castle
-        foreach (var side in new[] { -1f, 1f })
-            foreach (var dz in new[] { 4.8f, -4.8f })
-            {
-                float tx = 19f * side;
-                BuildTower(gameplay, side < 0 ? Team.Ally : Team.Enemy, new Vector3(tx, 0f, LaneZ(tx) + dz));
-            }
-        var hero = HeroRig(gameplay);
-
-        // ---- gameplay camera ----
+        // ---- gameplay camera: follows a pivot the RtsCamera moves ----
+        var pivot = new GameObject("CameraPivot");
+        pivot.transform.position = new Vector3(-CastleX + 8f, 0f, 2f);
         var gameCamGo = new GameObject("GameCam");
-        gameCamGo.transform.rotation = Quaternion.Euler(54f, 0f, 0f);
-        gameCamGo.transform.position = hero.transform.position + Quaternion.Euler(54f, 0f, 0f) * new Vector3(0, 0, -25f);
+        gameCamGo.transform.rotation = Quaternion.Euler(CamPitch, 0f, 0f);
+        gameCamGo.transform.position = pivot.transform.position + Quaternion.Euler(CamPitch, 0f, 0f) * new Vector3(0, 0, -30f);
         var gameCam = gameCamGo.AddComponent<CinemachineCamera>();
-        gameCam.Follow = hero.transform;
+        gameCam.Follow = pivot.transform;
         gameCam.Lens.FieldOfView = 38f;
         gameCam.Lens.FarClipPlane = 250f;
         gameCam.Priority = 10;
         var composer = gameCamGo.AddComponent<CinemachinePositionComposer>();
-        composer.CameraDistance = 25f;
-        composer.Damping = new Vector3(0.5f, 0.5f, 0.5f);
-        composer.TargetOffset = new Vector3(0f, 1f, 0f);
+        composer.CameraDistance = 30f;
+        composer.Damping = new Vector3(0.12f, 0.12f, 0.12f);
+        composer.TargetOffset = Vector3.zero;
         gameCamGo.AddComponent<CinemachineImpulseListener>();
+        var rts = pivot.AddComponent<RtsCamera>();
+        rts.composer = composer;
+        rts.xRange = new Vector2(-HX, HX);
+        rts.zRange = new Vector2(-HZ, HZ - 4f);
 
         var fx = Effects(templates);
 
         // ---- game: loop, AI, audio, HUD, input, cameras, save ----
         var game = new GameObject("Game");
         var loop = game.AddComponent<GameLoop>();
+        loop.worker = worker;
+        loop.units = units;
         loop.buildings = defs;
         loop.playerCastle = playerCastle;
         loop.enemyCastle = enemyCastle;
-        loop.hero = hero;
-        var ai = game.AddComponent<EnemyAI>();
-        ai.plots = enemyPlots.ToArray();
+        loop.mapHalf = new Vector2(HX - 1.5f, HZ + 0.5f);
+        game.AddComponent<EnemyAI>();
         game.AddComponent<Sfx>();
         var hud = game.AddComponent<Hud>();
         hud.worldCamera = Camera.main;
+        hud.art = hudArt;
+        hud.paperFont = AssetDatabase.LoadAssetAtPath<Font>("Assets/Art/Fonts/IMFellEnglish.ttf");
         var input = game.AddComponent<InputRouter>();
         input.cam = Camera.main;
-        input.hero = hero;
         input.clickMask = ~(1 << UnitLayer);
+        input.ghostMaterial = ghostMat;
         var director = game.AddComponent<CameraDirector>();
         director.titleCam = titleCam;
         director.gameCam = gameCam;
@@ -156,13 +193,16 @@ public static class BuildGame
 
         var tri = NavMesh.CalculateTriangulation();
         var p = new NavMeshPath();
-        bool path = NavMesh.CalculatePath(new Vector3(37f, 0, 4f), new Vector3(-37f, 0, 0), NavMesh.AllAreas, p);
+        bool path = NavMesh.CalculatePath(new Vector3(CastleX - 8f, 0, 4f), new Vector3(-CastleX + 8f, 0, 4f), NavMesh.AllAreas, p);
         int renderers = Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include).Length;
         return $"built {ScenePath}: navmesh verts={tri.vertices.Length} path={path}/{p.status} renderers={renderers}";
     }
 
-    static BuildingDef Def(string name, string unit, string blurb, int cost, float interval, Color icon, Building b, Unit u, int perSpawn = 1) =>
-        new BuildingDef { name = name, unitName = unit, blurb = blurb, cost = cost, spawnInterval = interval, iconColor = icon, template = b, unitTemplate = u, unitsPerSpawn = perSpawn };
+    static UnitDef U(string name, string blurb, int gold, int wood, float time, Color icon, Unit template) =>
+        new UnitDef { name = name, blurb = blurb, gold = gold, wood = wood, trainTime = time, iconColor = icon, template = template };
+
+    static BuildingDef B(string name, string blurb, int gold, int wood, float time, BuildingKind kind, Color icon, Building template, int trains, float radius = 2.8f) =>
+        new BuildingDef { name = name, blurb = blurb, gold = gold, wood = wood, buildTime = time, kind = kind, iconColor = icon, template = template, trains = trains, radius = radius };
 
     // ==================================================================== assets
     static void MakeAssets()
@@ -224,8 +264,20 @@ public static class BuildGame
         fxAdd = AdditiveMat("FxAdd", Color.white * 2.2f);
         rayMat = AdditiveMat("LightRay", Palette.WithAlpha(Palette.Gold, 0.35f));
 
+        pupilMat = Mat("Pupil", new Color(0.06f, 0.05f, 0.08f), 0.6f);
+        // the placement ghost: unlit and see-through, tinted green or red per frame
+        ghostMat = Mat("Ghost", new Color(0.4f, 1f, 0.5f, 0.42f), shader: unlit);
+        ghostMat.SetFloat("_Surface", 1f);
+        ghostMat.SetFloat("_Blend", 0f);
+        ghostMat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        ghostMat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        ghostMat.SetFloat("_ZWrite", 0f);
+        ghostMat.SetOverrideTag("RenderType", "Transparent");
+        ghostMat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        ghostMat.renderQueue = (int)RenderQueue.Transparent;
+        EditorUtility.SetDirty(ghostMat);
         noHull.Clear();
-        foreach (var m in new[] { glass, goldGlow, eyeGlow, water, fxSoft, smokeMat, cloudMat, bloodMat, markerMat, fxAdd, rayMat, plotRim, outlineMat })
+        foreach (var m in new[] { pupilMat, glass, goldGlow, eyeGlow, water, fxSoft, smokeMat, cloudMat, bloodMat, markerMat, fxAdd, rayMat, plotRim, outlineMat })
             noHull.Add(m);
     }
 
@@ -396,30 +448,26 @@ public static class BuildGame
         urp.shadowDistance = 75f;
         EditorUtility.SetDirty(urp);
 
+        // soft warm sun from the front left: the cut-outs cast their shadows behind them
         var sunGo = new GameObject("Sun");
         var sun = sunGo.AddComponent<Light>();
         sun.type = LightType.Directional;
-        sun.color = Palette.SunWarm;
-        sun.intensity = 1.25f;
+        sun.color = new Color(1f, 0.95f, 0.86f);
+        sun.intensity = 1.15f;
         sun.shadows = LightShadows.Soft;
-        sun.shadowStrength = 0.8f;
-        sunGo.transform.rotation = Quaternion.Euler(46f, 32f, 0f);
+        sun.shadowStrength = 0.55f;
+        sunGo.transform.rotation = Quaternion.Euler(46f, 28f, 0f);
         RenderSettings.sun = sun;
 
-        RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = Color.Lerp(Palette.SkyCool, Color.black, 0.3f);
-        RenderSettings.ambientEquatorColor = Color.Lerp(Palette.Meadow, Palette.AllyLight, 0.45f) * 0.6f;
-        RenderSettings.ambientGroundColor = Color.Lerp(Palette.Bark, Color.black, 0.45f);
-        var sky = Mat("Skybox_Palette", Color.white, shader: Shader.Find("Skybox/Procedural"));
-        sky.SetColor("_SkyTint", Palette.SkyCool);
-        sky.SetColor("_GroundColor", Palette.Shadow);
-        sky.SetFloat("_AtmosphereThickness", 0.7f);
-        RenderSettings.skybox = sky;
+        RenderSettings.ambientMode = AmbientMode.Flat;
+        RenderSettings.ambientLight = new Color(0.8f, 0.76f, 0.68f);
+        RenderSettings.skybox = null;
+        // the far forest fades into the paper
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
-        RenderSettings.fogColor = Color.Lerp(Palette.SkyCool, Palette.AllyLight, 0.5f);
-        RenderSettings.fogStartDistance = 50f;
-        RenderSettings.fogEndDistance = 120f;
+        RenderSettings.fogColor = PaperArt.PaperColor;
+        RenderSettings.fogStartDistance = 55f;
+        RenderSettings.fogEndDistance = 130f;
 
         var volGo = new GameObject("Global Volume");
         var vol = volGo.AddComponent<Volume>();
@@ -428,20 +476,22 @@ public static class BuildGame
         AssetDatabase.DeleteAsset(path);
         var profile = ScriptableObject.CreateInstance<VolumeProfile>();
         AssetDatabase.CreateAsset(profile, path);
-        profile.Add<Tonemapping>(true).mode.Override(TonemappingMode.ACES);
+        profile.Add<Tonemapping>(true).mode.Override(TonemappingMode.Neutral);
         var bloom = profile.Add<Bloom>(true);
-        bloom.intensity.Override(0.55f);
-        bloom.threshold.Override(1.0f);
-        bloom.scatter.Override(0.6f);
-        bloom.tint.Override(Palette.SunWarm);
-        var vig = profile.Add<Vignette>(true);
-        vig.intensity.Override(0.24f);
-        vig.color.Override(Palette.Shadow);
+        bloom.intensity.Override(0.25f);
+        bloom.threshold.Override(1.1f);
+        bloom.scatter.Override(0.5f);
         var ca = profile.Add<ColorAdjustments>(true);
-        ca.saturation.Override(14f);
-        ca.contrast.Override(8f);
-        ca.postExposure.Override(0.2f);
-        profile.Add<WhiteBalance>(true).temperature.Override(6f);
+        ca.saturation.Override(-6f);
+        ca.contrast.Override(12f);
+        ca.postExposure.Override(0.35f);
+        ca.colorFilter.Override(new Color(1f, 0.97f, 0.9f));
+        var grain = profile.Add<FilmGrain>(true);
+        grain.type.Override(FilmGrainLookup.Thin1);
+        grain.intensity.Override(0.12f);
+        var vig = profile.Add<Vignette>(true);
+        vig.intensity.Override(0.3f);
+        vig.color.Override(PaperArt.Hex("#3A2614"));
         foreach (var c in profile.components) AssetDatabase.AddObjectToAsset(c, profile);
         EditorUtility.SetDirty(profile);
         vol.sharedProfile = profile;
@@ -453,7 +503,7 @@ public static class BuildGame
         camGo.tag = "MainCamera";
         var cam = camGo.AddComponent<Camera>();
         cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = Color.Lerp(Palette.SkyCool, Palette.AllyLight, 0.3f);
+        cam.backgroundColor = PaperArt.PaperColor;
         cam.fieldOfView = 40f;
         cam.farClipPlane = 250f;
         camGo.AddComponent<AudioListener>();
@@ -474,20 +524,23 @@ public static class BuildGame
     }
 
     // ==================================================================== world
-    static float LaneZ(float x) => 1.6f * Mathf.Sin(x * 0.07f + 0.4f);
+    static float LaneZ(float x) => 2.6f * Mathf.Sin(x * 0.05f + 0.4f);
     static float R(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
 
     static void Environment()
     {
         var world = new GameObject("World").transform;
 
-        // ground: what right-clicks hit and the NavMesh bakes on
-        Prim(PrimitiveType.Cube, "Ground", world, new Vector3(0, -0.5f, 0), new Vector3(132, 1, 70), Vector3.zero, meadow, keepCollider: true);
+        // ground: what right-clicks hit and the NavMesh bakes on; an engraved meadow
+        var grassMat = PaperArt.Meadow(1f);
+        grassMat.SetTextureScale("_BaseMap", new Vector2((2 * HX + 60) / 9f, (2 * HZ + 60) / 9f));
+        var ground = Prim(PrimitiveType.Cube, "Ground", world, new Vector3(0, -0.5f, 0), new Vector3(2 * HX + 60, 1, 2 * HZ + 60), Vector3.zero, grassMat, keepCollider: true);
+        ground.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
 
         // invisible bounds keep everyone on the meadow
         foreach (var (pos, size) in new[] {
-            (new Vector3(0, 1.5f, 15.8f), new Vector3(110, 3, 1)), (new Vector3(0, 1.5f, -15.8f), new Vector3(110, 3, 1)),
-            (new Vector3(-51.5f, 1.5f, 0), new Vector3(1, 3, 34)), (new Vector3(51.5f, 1.5f, 0), new Vector3(1, 3, 34)) })
+            (new Vector3(0, 1.5f, HZ + 3.8f), new Vector3(2 * HX + 10, 3, 1)), (new Vector3(0, 1.5f, -HZ - 3.8f), new Vector3(2 * HX + 10, 3, 1)),
+            (new Vector3(-HX - 3f, 1.5f, 0), new Vector3(1, 3, 2 * HZ + 10)), (new Vector3(HX + 3f, 1.5f, 0), new Vector3(1, 3, 2 * HZ + 10)) })
         {
             var b = new GameObject("Bound");
             b.transform.SetParent(world, false);
@@ -495,90 +548,107 @@ public static class BuildGame
             b.AddComponent<BoxCollider>().size = size;
         }
 
-        // meadow patches
-        for (int i = 0; i < 40; i++)
+        // the winding dirt road: one ribbon along the lane
         {
-            float x = R(-60, 60), z = R(-26, 26), s = R(3, 9);
-            Prim(PrimitiveType.Cylinder, "Patch", world, new Vector3(x, 0.001f * (i % 3), z), new Vector3(s, 0.002f, s * R(0.5f, 0.9f)), new Vector3(0, R(0, 180), 0), i % 2 == 0 ? meadowDark : meadowLight);
-        }
-
-        // winding dirt path: overlapping discs, darker rim underneath
-        var path = new GameObject("Path").transform;
-        path.SetParent(world, false);
-        for (float x = -46f; x <= 46f; x += 1.3f)
-        {
-            float z = LaneZ(x);
-            Prim(PrimitiveType.Cylinder, "Edge", path, new Vector3(x, 0.006f, z), new Vector3(7.6f, 0.006f, 7.6f), Vector3.zero, laneEdge);
-            Prim(PrimitiveType.Cylinder, "Dirt", path, new Vector3(x, 0.014f, z), new Vector3(6.4f, 0.006f, 6.4f), Vector3.zero, lane);
-        }
-        // pebbles along the path
-        for (int i = 0; i < 160; i++)
-        {
-            float x = R(-46, 46), side = rng.Next(2) == 0 ? 1 : -1;
-            float z = LaneZ(x) + side * R(2.6f, 4.2f);
-            float s = R(0.15f, 0.4f);
-            Prim(PrimitiveType.Sphere, "Pebble", path, new Vector3(x, 0.03f, z), new Vector3(s, s * 0.45f, s * R(0.7f, 1.1f)), new Vector3(0, R(0, 360), 0), rng.Next(3) == 0 ? stoneWarm : stoneCool);
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            const float halfW = 3.7f;
+            float len = 0f;
+            Vector3 last = Vector3.zero;
+            int n = 0;
+            for (float x = -CastleX - 4f; x <= CastleX + 4.01f; x += 1f, n++)
+            {
+                var c = new Vector3(x, 0.025f, LaneZ(x));
+                var t = new Vector3(1f, 0f, LaneZ(x + 0.5f) - LaneZ(x - 0.5f)).normalized;
+                var side = new Vector3(-t.z, 0f, t.x);
+                if (n > 0) len += (c - last).magnitude;
+                last = c;
+                verts.Add(c - side * halfW); verts.Add(c + side * halfW);
+                float u = len / (4f * halfW);
+                uvs.Add(new Vector2(u, 0f)); uvs.Add(new Vector2(u, 1f));
+                if (n > 0)
+                {
+                    int a = (n - 1) * 2;
+                    tris.AddRange(new[] { a, a + 1, a + 3, a, a + 3, a + 2 });
+                }
+            }
+            var mesh = new Mesh();
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            var nrm = mesh.normals;
+            if (nrm[0].y < 0f) { for (int k = 0; k < tris.Count; k += 3) { int tmp = tris[k + 1]; tris[k + 1] = tris[k + 2]; tris[k + 2] = tmp; } mesh.SetTriangles(tris, 0); mesh.RecalculateNormals(); }
+            mesh.RecalculateBounds();
+            SaveMesh(mesh, "Road");
+            var road = new GameObject("Road");
+            road.transform.SetParent(world, false);
+            road.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var rr = road.AddComponent<MeshRenderer>();
+            rr.sharedMaterial = PaperArt.Road();
+            rr.shadowCastingMode = ShadowCastingMode.Off;
         }
 
         // flowers and grass tufts in clusters, never on the path, plots or castles
         var deco = new GameObject("Flowers").transform;
         deco.SetParent(world, false);
-        var petals = new[] { flower1, flower2, pink, snow };
-        for (int c = 0; c < 70; c++)
+        var flowerKinds = new[] { PaperArt.Flowers(0), PaperArt.Flowers(1), PaperArt.Flowers(2) };
+        for (int c = 0; c < 170; c++)
         {
-            float cx = R(-50, 50), cz = R(-15, 15);
-            var petal = petals[rng.Next(petals.Length)];
-            for (int i = 0; i < 9; i++)
+            float cx = R(-HX, HX), cz = R(-HZ + 2, HZ - 2);
+            var kind = flowerKinds[rng.Next(flowerKinds.Length)];
+            for (int i = 0; i < 3; i++)
             {
-                float x = cx + R(-1.6f, 1.6f), z = cz + R(-1.6f, 1.6f);
+                float x = cx + R(-1.4f, 1.4f), z = cz + R(-1.4f, 1.4f);
                 if (Blocked(x, z)) continue;
-                if (rng.Next(3) == 0)
-                {
-                    float s = R(0.25f, 0.45f);
-                    Mesh0(cone6, "Tuft", deco, new Vector3(x, 0, z), new Vector3(s, s * 1.8f, s), new Vector3(0, R(0, 60), R(-8, 8)), foliageLight);
-                }
-                else
-                {
-                    Prim(PrimitiveType.Cylinder, "Stem", deco, new Vector3(x, 0.12f, z), new Vector3(0.04f, 0.12f, 0.04f), Vector3.zero, foliage);
-                    Prim(PrimitiveType.Sphere, "Bloom", deco, new Vector3(x, 0.27f, z), new Vector3(0.2f, 0.12f, 0.2f), Vector3.zero, petal);
-                }
+                Standee(deco, kind, new Vector3(x, 0, z), R(0.8f, 1.2f), rng.Next(2) == 0, shadows: false);
             }
         }
 
         // forest: dense mixed band north and south, and behind both castles
         var forest = new GameObject("Forest").transform;
         forest.SetParent(world, false);
-        for (float x = -66; x <= 66; x += 2.5f)
-            for (float zAbs = 17f; zAbs <= 34f; zAbs += 2.6f)
+        // the two front rows inside the map can be chopped: not static, trunk collider
+        var woods = new GameObject("Woods").transform;
+        for (float x = -HX - 22; x <= HX + 22; x += 2.5f)
+            for (float zAbs = HZ + 0.5f; zAbs <= HZ + 18f; zAbs += 2.6f)
                 foreach (var side in new[] { 1f, -1f })
-                    Tree(forest, new Vector3(x + R(-1f, 1f), 0, side * (zAbs + R(-0.9f, 0.9f))), zAbs < 21f);
-        for (float xAbs = 53f; xAbs <= 66f; xAbs += 2.6f)
-            for (float z = -15f; z <= 15f; z += 2.6f)
+                {
+                    var p = new Vector3(x + R(-1f, 1f), 0, side * (zAbs + R(-0.9f, 0.9f)));
+                    bool harvest = zAbs < HZ + 3.5f && Mathf.Abs(p.x) < HX + 1f;
+                    var t = Tree(harvest ? woods : forest, p, zAbs < HZ + 3.5f);
+                    if (harvest) Harvestable(t);
+                }
+        for (float xAbs = HX + 4.5f; xAbs <= HX + 20f; xAbs += 2.6f)
+            for (float z = -HZ; z <= HZ; z += 2.6f)
                 foreach (var side in new[] { 1f, -1f })
-                    Tree(forest, new Vector3(side * (xAbs + R(-0.8f, 0.8f)), 0, z + R(-0.9f, 0.9f)), xAbs < 56f);
-        // a few lone trees and bushes on the meadow
-        foreach (var p in new[] { new Vector2(-14, 13.8f), new Vector2(-2, -14f), new Vector2(11, 14.2f), new Vector2(17, -13.6f), new Vector2(-24, -14.2f), new Vector2(4, 14.5f) })
-            Tree(forest, new Vector3(p.x, 0, p.y), true);
-        for (int i = 0; i < 30; i++)
+                    Tree(forest, new Vector3(side * (xAbs + R(-0.8f, 0.8f)), 0, z + R(-0.9f, 0.9f)), xAbs < HX + 7f);
+        // groves out on the meadow (point-symmetric): wood away from the edges
+        foreach (var g in new[] { new Vector2(-45f, -25f), new Vector2(-22f, 24f), new Vector2(-50f, 26f) })
+            foreach (var sign in new[] { 1f, -1f })
+            {
+                var c = g * sign;
+                for (int i = 0; i < 16; i++)
+                {
+                    float a = R(0f, Mathf.PI * 2f), r = Mathf.Sqrt(R(0f, 1f)) * 5f;
+                    var p = new Vector3(c.x + Mathf.Cos(a) * r * 1.3f, 0, c.y + Mathf.Sin(a) * r * 0.8f);
+                    if (Mathf.Abs(p.z) > HZ - 0.5f) continue;
+                    Harvestable(Tree(woods, p, true));
+                }
+            }
+        for (int i = 0; i < 60; i++)
         {
-            float x = R(-48, 48), z = (rng.Next(2) == 0 ? 1 : -1) * R(12.5f, 15.5f);
+            float x = R(-HX, HX), z = (rng.Next(2) == 0 ? 1 : -1) * R(HZ - 2f, HZ - 0.5f);
             if (Blocked(x, z)) continue;
-            var bush = new GameObject("Bush").transform;
-            bush.SetParent(forest, false);
-            bush.localPosition = new Vector3(x, 0, z);
-            float s = R(0.7f, 1.2f);
-            Prim(PrimitiveType.Sphere, "Leaves", bush, new Vector3(0, 0.4f * s, 0), new Vector3(1.4f, 1f, 1.2f) * s, Vector3.zero, foliageLight);
-            Prim(PrimitiveType.Sphere, "Leaves2", bush, new Vector3(0.5f * s, 0.3f * s, 0.2f), new Vector3(0.9f, 0.75f, 0.9f) * s, Vector3.zero, foliage);
-            Outline(bush.gameObject, 0.045f);
+            Standee(forest, PaperArt.Bush(), new Vector3(x, 0, z), R(0.7f, 1.2f), rng.Next(2) == 0);
         }
         // rocks
-        for (int i = 0; i < 14; i++)
+        for (int i = 0; i < 30; i++)
         {
-            float x = R(-48, 48), z = (rng.Next(2) == 0 ? 1 : -1) * R(11, 15);
+            float x = R(-HX, HX), z = (rng.Next(2) == 0 ? 1 : -1) * R(HZ - 1.8f, HZ - 0.4f);
             if (Blocked(x, z)) continue;
-            float s = R(0.6f, 1.4f);
-            var r = Prim(PrimitiveType.Sphere, "Rock", world, new Vector3(x, 0.2f * s, z), new Vector3(1.5f, 0.8f, 1.1f) * s, new Vector3(R(-10, 10), R(0, 360), R(-10, 10)), rng.Next(2) == 0 ? stoneCool : stoneWarm);
-            Outline(r, 0.05f);
+            Standee(world, PaperArt.Rock(), new Vector3(x, 0, z), R(0.6f, 1.3f), rng.Next(2) == 0);
         }
 
         foreach (var t in world.GetComponentsInChildren<Transform>(true))
@@ -587,9 +657,9 @@ public static class BuildGame
         // drifting cloud shadows
         var clouds = new GameObject("CloudShadows").transform;
         clouds.gameObject.AddComponent<CloudDrift>();
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 18; i++)
         {
-            var c = Mesh0(flatQuad, "Cloud", clouds, new Vector3(R(-65, 65), 0.09f + i * 0.002f, R(-30, 30)), new Vector3(R(12, 22), 1, R(8, 13)), new Vector3(0, R(-20, 20), 0), cloudMat);
+            var c = Mesh0(flatQuad, "Cloud", clouds, new Vector3(R(-HX - 20, HX + 20), 0.09f + i * 0.002f, R(-HZ - 10, HZ + 10)), new Vector3(R(12, 22), 1, R(8, 13)), new Vector3(0, R(-20, 20), 0), cloudMat);
             c.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
         }
     }
@@ -597,44 +667,45 @@ public static class BuildGame
     static bool Blocked(float x, float z)
     {
         if (Mathf.Abs(z - LaneZ(x)) < 4.6f) return true;
-        if (Mathf.Abs(x) > 37f && Mathf.Abs(z) < 7.5f) return true;                 // castles
-        if (Mathf.Abs(x) > 22.5f && Mathf.Abs(x) < 38.5f && Mathf.Abs(z) > 4.8f && Mathf.Abs(z) < 11.2f) return true; // plots
+        if (Mathf.Abs(x) > CastleX - 8f && Mathf.Abs(z) < 8f) return true; // castles
         return false;
     }
 
-    static void Tree(Transform parent, Vector3 pos, bool outline)
+    static void Harvestable(Transform t)
     {
-        var t = new GameObject("Tree").transform;
+        var col = t.gameObject.AddComponent<CapsuleCollider>();
+        col.radius = 0.45f;
+        col.height = 2.4f;
+        col.center = new Vector3(0, 1.2f, 0);
+        t.gameObject.AddComponent<WoodTree>();
+    }
+
+    // a cut-out on the ground, facing the camera
+    static Transform Standee(Transform parent, PaperSprite sprite, Vector3 pos, float scale, bool mirror, bool shadows = true, string name = null)
+    {
+        var t = new GameObject(name ?? sprite.mat.name).transform;
         t.SetParent(parent, false);
         t.localPosition = pos;
-        t.localEulerAngles = new Vector3(0, R(0, 360), R(-3, 3));
-        float s = R(0.85f, 1.4f);
-        t.localScale = Vector3.one * s;
-        if (rng.Next(5) < 2)
-        {
-            // conifer: three stacked cones
-            Prim(PrimitiveType.Cylinder, "Trunk", t, new Vector3(0, 0.5f, 0), new Vector3(0.35f, 0.5f, 0.35f), Vector3.zero, bark);
-            Mesh0(cone, "Tier1", t, new Vector3(0, 0.8f, 0), new Vector3(2.6f, 2.2f, 2.6f), Vector3.zero, conifer);
-            Mesh0(cone, "Tier2", t, new Vector3(0, 1.9f, 0), new Vector3(2.1f, 1.9f, 2.1f), new Vector3(0, 18, 0), conifer);
-            Mesh0(cone, "Tier3", t, new Vector3(0, 2.9f, 0), new Vector3(1.5f, 1.7f, 1.5f), new Vector3(0, 36, 0), conifer);
-        }
-        else
-        {
-            var leaf = rng.Next(3) == 0 ? foliageLight : foliage;
-            Prim(PrimitiveType.Cylinder, "Trunk", t, new Vector3(0, 0.9f, 0), new Vector3(0.42f, 0.9f, 0.42f), Vector3.zero, bark);
-            Prim(PrimitiveType.Sphere, "Crown", t, new Vector3(0, 2.5f, 0), new Vector3(2.5f, 2.1f, 2.5f), Vector3.zero, leaf);
-            Prim(PrimitiveType.Sphere, "Crown2", t, new Vector3(0.6f, 3.2f, -0.2f), new Vector3(1.6f, 1.4f, 1.6f), Vector3.zero, leaf);
-            Prim(PrimitiveType.Sphere, "Crown3", t, new Vector3(-0.7f, 2.9f, 0.3f), new Vector3(1.4f, 1.2f, 1.4f), Vector3.zero, leaf);
-        }
-        if (outline) Outline(t.gameObject, 0.05f);
+        t.localScale = Vector3.one * scale;
+        var paper = PaperArt.Plane(t);
+        if (mirror) paper.localScale = new Vector3(-1f, 1f, 1f);
+        var r = PaperArt.Card(paper, sprite, Vector3.zero, new Vector2(0.5f, 0.03f));
+        if (!shadows) r.shadowCastingMode = ShadowCastingMode.Off;
+        return t;
+    }
+
+    static PaperSprite[] treeKinds;
+    static Transform Tree(Transform parent, Vector3 pos, bool outline)
+    {
+        treeKinds ??= new[] { PaperArt.Tree(0), PaperArt.Tree(1), PaperArt.Tree(2), PaperArt.Fir() };
+        var kind = rng.Next(5) < 2 ? treeKinds[3] : treeKinds[rng.Next(3)];
+        return Standee(parent, kind, pos, R(0.75f, 1.15f), rng.Next(2) == 0, name: "Tree");
     }
 
     // ==================================================================== castles
     static Castle BuildCastle(Transform parent, Team team, Vector3 pos)
     {
         bool isAlly = team == Team.Ally;
-        var roof = isAlly ? ally : enemy;
-        var st = isAlly ? stoneCool : stoneWarm;
         var root = new GameObject(isAlly ? "PlayerCastle" : "EnemyCastle");
         root.transform.SetParent(parent, false);
         root.transform.position = pos;
@@ -643,91 +714,26 @@ public static class BuildGame
         v.SetParent(root.transform, false);
         var banners = new List<Transform>();
 
-        Prim(PrimitiveType.Cylinder, "Earth", v, new Vector3(0, 0.02f, 0), new Vector3(13.5f, 0.02f, 13.5f), Vector3.zero, laneEdge);
-        Prim(PrimitiveType.Cube, "Yard", v, new Vector3(0, 0.08f, 0), new Vector3(8f, 0.1f, 8f), Vector3.zero, lane);
-
-        // curtain walls with battlements
-        void Wall(Vector3 c, Vector3 size)
+        // a trodden yard on the ground, then the castle as two layers of cut-outs
+        var flat = new GameObject("Yard").transform;
+        flat.SetParent(v, false);
+        flat.position = pos + new Vector3(0, 0.03f, 0);
+        flat.rotation = Quaternion.Euler(90f, 0f, 0f);
+        PaperArt.Card(flat, PaperArt.Yard(), Vector3.zero, new Vector2(0.5f, 0.5f)).shadowCastingMode = ShadowCastingMode.Off;
+        var paper = PaperArt.Plane(v);
+        PaperArt.Card(paper, PaperArt.CastleBack(isAlly), new Vector3(0, 0, 2.6f), new Vector2(0.5f, 0.01f));
+        PaperArt.Card(paper, PaperArt.CastleFront(isAlly), new Vector3(0, 0, -3.6f), new Vector2(0.5f, 0.01f));
+        foreach (var (fx, fy, fz) in new[] { (0f, 10.55f, 2.62f), (-4.4f, 8.95f, 2.62f), (4.4f, 8.95f, 2.62f), (-5f, 6.12f, -3.58f), (5f, 6.12f, -3.58f) })
+            banners.Add(PaperArt.Joint(paper, "Flag", new Vector3(fx, fy, fz), PaperArt.Flag(isAlly), new Vector2(8f / 130f, 0.01f)));
+        var posts = new List<Transform>();
+        foreach (var px in new[] { -1.3f, 1.3f })
         {
-            Prim(PrimitiveType.Cube, "Wall", v, c, size, Vector3.zero, st);
-            bool alongX = size.x > size.z;
-            float len = alongX ? size.x : size.z;
-            int n = Mathf.FloorToInt(len / 0.9f);
-            for (int i = 0; i < n; i++)
-            {
-                if (i % 2 == 1) continue;
-                float o = -len / 2f + 0.45f + i * 0.9f;
-                var mp = c + (alongX ? new Vector3(o, size.y / 2f + 0.22f, 0) : new Vector3(0, size.y / 2f + 0.22f, o));
-                Prim(PrimitiveType.Cube, "Merlon", v, mp, alongX ? new Vector3(0.5f, 0.45f, size.z) : new Vector3(size.x, 0.45f, 0.5f), Vector3.zero, st);
-            }
+            PaperArt.Card(paper, PaperArt.Archer(isAlly), new Vector3(px, 4.55f, -3.5f), new Vector2(0.5f, 0.05f));
+            var post = new GameObject("ArcherPost").transform;
+            post.SetParent(paper, false);
+            post.localPosition = new Vector3(px, 5.2f, -3.6f);
+            posts.Add(post);
         }
-        Wall(new Vector3(0, 1.4f, -4.2f), new Vector3(8.4f, 2.8f, 0.9f));
-        Wall(new Vector3(-4.2f, 1.4f, 0), new Vector3(0.9f, 2.8f, 8.4f));
-        Wall(new Vector3(4.2f, 1.4f, 0), new Vector3(0.9f, 2.8f, 8.4f));
-        Wall(new Vector3(-2.75f, 1.4f, 4.2f), new Vector3(2.9f, 2.8f, 0.9f));
-        Wall(new Vector3(2.75f, 1.4f, 4.2f), new Vector3(2.9f, 2.8f, 0.9f));
-
-        // corner towers with pointed roofs and pennants
-        foreach (var cx in new[] { -4.2f, 4.2f })
-            foreach (var cz in new[] { -4.2f, 4.2f })
-            {
-                var c = new Vector3(cx, 0, cz);
-                Prim(PrimitiveType.Cylinder, "Tower", v, c + new Vector3(0, 2.3f, 0), new Vector3(2f, 2.3f, 2f), Vector3.zero, st);
-                Prim(PrimitiveType.Cylinder, "TowerCap", v, c + new Vector3(0, 4.65f, 0), new Vector3(2.4f, 0.15f, 2.4f), Vector3.zero, st);
-                Prim(PrimitiveType.Cube, "Window", v, c + new Vector3(0, 3.2f, 1.0f * Mathf.Sign(cz)), new Vector3(0.3f, 0.6f, 0.1f), Vector3.zero, shadow);
-                Mesh0(cone, "Roof", v, c + new Vector3(0, 4.8f, 0), new Vector3(2.7f, 2.6f, 2.7f), Vector3.zero, roof);
-                banners.Add(Pennant(v, c + new Vector3(0, 7.3f, 0), roof, 0.9f));
-            }
-
-        // gatehouse with portcullis and hanging banners
-        foreach (var gx in new[] { -1.35f, 1.35f })
-        {
-            Prim(PrimitiveType.Cube, "GateTower", v, new Vector3(gx, 1.9f, 4.4f), new Vector3(1.2f, 3.8f, 1.5f), Vector3.zero, st);
-            Prim(PrimitiveType.Cube, "GateMerlon", v, new Vector3(gx, 4.0f, 4.4f), new Vector3(1.3f, 0.4f, 1.6f), Vector3.zero, st);
-            Prim(PrimitiveType.Cube, "Banner", v, new Vector3(gx, 2.4f, 5.18f), new Vector3(0.85f, 1.8f, 0.06f), Vector3.zero, roof);
-            Eel(v, new Vector3(gx, 2.5f, 5.23f), 0.5f);
-            // archer on the gatehouse
-            Prim(PrimitiveType.Capsule, "Archer", v, new Vector3(gx, 4.6f, 4.3f), new Vector3(0.38f, 0.32f, 0.38f), Vector3.zero, roof);
-            Prim(PrimitiveType.Sphere, "ArcherHead", v, new Vector3(gx, 5.08f, 4.3f), Vector3.one * 0.28f, Vector3.zero, skin);
-            Prim(PrimitiveType.Cylinder, "ArcherHelm", v, new Vector3(gx, 5.2f, 4.3f), new Vector3(0.3f, 0.05f, 0.3f), Vector3.zero, steel);
-            Prim(PrimitiveType.Cube, "Bow", v, new Vector3(gx + 0.15f, 4.7f, 4.55f), new Vector3(0.05f, 0.75f, 0.06f), new Vector3(0, 0, 10), wood);
-        }
-        Prim(PrimitiveType.Cube, "Lintel", v, new Vector3(0, 3.15f, 4.4f), new Vector3(1.6f, 1.1f, 1.4f), Vector3.zero, st);
-        Prim(PrimitiveType.Cube, "GateDark", v, new Vector3(0, 1.3f, 4.35f), new Vector3(1.5f, 2.6f, 1.3f), Vector3.zero, shadow);
-        for (int i = -2; i <= 2; i++)
-            Prim(PrimitiveType.Cube, "Bar", v, new Vector3(i * 0.3f, 1.45f, 5.05f), new Vector3(0.07f, 2.4f, 0.07f), Vector3.zero, iron);
-        for (int i = 0; i < 3; i++)
-            Prim(PrimitiveType.Cube, "Rail", v, new Vector3(0, 0.7f + i * 0.75f, 5.05f), new Vector3(1.45f, 0.07f, 0.07f), Vector3.zero, iron);
-
-        // keep with roof and big banner
-        Prim(PrimitiveType.Cube, "Keep", v, new Vector3(0, 3.1f, -1.2f), new Vector3(3.6f, 6.2f, 3.6f), Vector3.zero, st);
-        for (int i = 0; i < 4; i++)
-        {
-            float o = -1.35f + i * 0.9f;
-            Prim(PrimitiveType.Cube, "KMerlon", v, new Vector3(o, 6.4f, 0.6f), new Vector3(0.5f, 0.45f, 0.4f), Vector3.zero, st);
-            Prim(PrimitiveType.Cube, "KMerlon", v, new Vector3(o, 6.4f, -3.0f), new Vector3(0.5f, 0.45f, 0.4f), Vector3.zero, st);
-        }
-        Mesh0(pyramid, "KeepRoof", v, new Vector3(0, 6.2f, -1.2f), new Vector3(3.2f, 2.8f, 3.2f), Vector3.zero, roof);
-        Prim(PrimitiveType.Cube, "KeepDoor", v, new Vector3(0, 0.9f, 0.62f), new Vector3(1.0f, 1.6f, 0.08f), Vector3.zero, wood);
-        foreach (var wy in new[] { 2.9f, 4.6f })
-            foreach (var wx in new[] { -0.8f, 0.8f })
-                Prim(PrimitiveType.Cube, "KeepWindow", v, new Vector3(wx, wy, 0.62f), new Vector3(0.35f, 0.7f, 0.06f), Vector3.zero, glass);
-        Prim(PrimitiveType.Cube, "KeepBanner", v, new Vector3(0, 4.0f, 0.65f), new Vector3(0.9f, 1.7f, 0.05f), Vector3.zero, roof);
-        Eel(v, new Vector3(0, 4.1f, 0.7f), 0.55f);
-        banners.Add(Pennant(v, new Vector3(0, 9.0f, -1.2f), roof, 1.3f));
-
-        // courtyard well
-        Prim(PrimitiveType.Cylinder, "Well", v, new Vector3(2.2f, 0.45f, 1.8f), new Vector3(1.1f, 0.4f, 1.1f), Vector3.zero, st);
-        Prim(PrimitiveType.Cylinder, "WellWater", v, new Vector3(2.2f, 0.86f, 1.8f), new Vector3(0.85f, 0.02f, 0.85f), Vector3.zero, water);
-        foreach (var o in new[] { -0.5f, 0.5f })
-            Prim(PrimitiveType.Cube, "WellPost", v, new Vector3(2.2f + o, 1.2f, 1.8f), new Vector3(0.1f, 1.2f, 0.1f), Vector3.zero, wood);
-        Mesh0(prism, "WellRoof", v, new Vector3(2.2f, 1.8f, 1.8f), new Vector3(1.4f, 0.6f, 0.9f), new Vector3(0, 90, 0), roof);
-        // barrels and hay in the yard
-        Prim(PrimitiveType.Cylinder, "Barrel", v, new Vector3(-2.6f, 0.5f, 2.6f), new Vector3(0.7f, 0.45f, 0.7f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cylinder, "Barrel", v, new Vector3(-2.0f, 0.5f, 3.2f), new Vector3(0.7f, 0.45f, 0.7f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cylinder, "Hay", v, new Vector3(-2.6f, 0.45f, -2.4f), new Vector3(0.9f, 0.6f, 0.9f), new Vector3(0, 0, 90), hay);
-
-        Outline(v.gameObject, 0.07f);
 
         var col = root.AddComponent<BoxCollider>();
         col.center = new Vector3(0, 1.5f, 0);
@@ -735,7 +741,7 @@ public static class BuildGame
         var h = root.AddComponent<Health>();
         h.team = team;
         h.max = 2200f;
-        h.radius = 5.0f;
+        h.radius = 5.8f;
         h.isStructure = true;
         h.punchTarget = v;
         var dv = root.AddComponent<DamageVisuals>();
@@ -744,87 +750,29 @@ public static class BuildGame
         var castle = root.AddComponent<Castle>();
         castle.keep = v;
         castle.banners = banners.ToArray();
-        var posts = new List<Transform>();
-        foreach (var px in new[] { -1.35f, 1.35f })
-        {
-            var post = new GameObject("ArcherPost").transform;
-            post.SetParent(root.transform, false);
-            post.localPosition = new Vector3(px, 4.9f, 4.6f);
-            posts.Add(post);
-        }
         castle.archerPosts = posts.ToArray();
         return castle;
     }
 
     // ==================================================================== towers
-    static Tower BuildTower(Transform parent, Team team, Vector3 pos)
+    // Wachturm: round stone tower with a crossbowman under a pointed roof.
+    // Built by Knechte like any other building; the Tower component does the shooting.
+    static readonly List<Transform> towerBanners = new List<Transform>();
+    static Transform towerFire;
+    static void Wachturm(Transform v)
     {
-        bool isAlly = team == Team.Ally;
-        var roof = isAlly ? ally : enemy;
-        var st = isAlly ? stoneCool : stoneWarm;
-        var root = new GameObject(isAlly ? "EnglishTower" : "FrenchTower");
-        root.transform.SetParent(parent, false);
-        root.transform.position = pos;
-        root.transform.rotation = Quaternion.LookRotation(new Vector3(0, 0, -Mathf.Sign(pos.z - LaneZ(pos.x)))); // faces the path
-        var v = new GameObject("Visual").transform;
-        v.SetParent(root.transform, false);
-        var banners = new List<Transform>();
-
-        Prim(PrimitiveType.Cylinder, "Earth", v, new Vector3(0, 0.02f, 0), new Vector3(4.2f, 0.02f, 4.2f), Vector3.zero, laneEdge);
-        Prim(PrimitiveType.Cylinder, "Plinth", v, new Vector3(0, 0.45f, 0), new Vector3(3.3f, 0.45f, 3.3f), Vector3.zero, st);
-        Prim(PrimitiveType.Cylinder, "Shaft", v, new Vector3(0, 3.2f, 0), new Vector3(2.5f, 2.6f, 2.5f), Vector3.zero, st);
-        Prim(PrimitiveType.Cylinder, "Band", v, new Vector3(0, 2.2f, 0), new Vector3(2.62f, 0.12f, 2.62f), Vector3.zero, shadow);
-        Prim(PrimitiveType.Cylinder, "Gallery", v, new Vector3(0, 6.0f, 0), new Vector3(3.2f, 0.25f, 3.2f), Vector3.zero, st);
-        for (int i = 0; i < 10; i++)
-        {
-            float a = i * Mathf.PI * 2f / 10f;
-            Prim(PrimitiveType.Cube, "Merlon", v, new Vector3(Mathf.Cos(a) * 1.45f, 6.55f, Mathf.Sin(a) * 1.45f), new Vector3(0.5f, 0.7f, 0.35f), new Vector3(0, -a * Mathf.Rad2Deg + 90f, 0), st);
-        }
-        // arrow slits and door toward the path
-        foreach (var y in new[] { 3.0f, 4.6f })
-            Prim(PrimitiveType.Cube, "Slit", v, new Vector3(0, y, 1.24f), new Vector3(0.18f, 0.7f, 0.08f), Vector3.zero, shadow);
-        Prim(PrimitiveType.Cube, "Door", v, new Vector3(0, 1.4f, 1.22f), new Vector3(0.8f, 1.3f, 0.1f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Banner", v, new Vector3(0.75f, 4.1f, 1.08f), new Vector3(0.6f, 1.4f, 0.05f), new Vector3(0, 30f, 0), roof);
-        Prim(PrimitiveType.Cube, "Banner", v, new Vector3(-0.75f, 4.1f, 1.08f), new Vector3(0.6f, 1.4f, 0.05f), new Vector3(0, -30f, 0), roof);
-        // crossbowman on top under a pointed roof on four posts
-        Prim(PrimitiveType.Capsule, "Guard", v, new Vector3(0, 6.75f, 0.3f), new Vector3(0.45f, 0.4f, 0.45f), Vector3.zero, roof);
-        Prim(PrimitiveType.Sphere, "GuardHead", v, new Vector3(0, 7.35f, 0.3f), Vector3.one * 0.34f, Vector3.zero, skin);
-        Prim(PrimitiveType.Cylinder, "GuardHelm", v, new Vector3(0, 7.5f, 0.3f), new Vector3(0.38f, 0.06f, 0.38f), Vector3.zero, steel);
-        Prim(PrimitiveType.Cube, "Crossbow", v, new Vector3(0, 7.0f, 0.75f), new Vector3(0.9f, 0.08f, 0.12f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Stock", v, new Vector3(0, 7.0f, 0.6f), new Vector3(0.1f, 0.1f, 0.6f), Vector3.zero, wood);
-        foreach (var px in new[] { -1.05f, 1.05f })
-            foreach (var pz in new[] { -1.05f, 1.05f })
-                Prim(PrimitiveType.Cube, "Post", v, new Vector3(px, 7.4f, pz), new Vector3(0.14f, 1.6f, 0.14f), Vector3.zero, wood);
-        Mesh0(cone, "Roof", v, new Vector3(0, 8.15f, 0), new Vector3(3.4f, 2.6f, 3.4f), Vector3.zero, roof);
-        banners.Add(Pennant(v, new Vector3(0, 11.3f, 0), roof, 1.0f));
-        Outline(v.gameObject, 0.07f);
-        v.localScale = Vector3.one * 0.7f; // keep it below the camera's sightline over the path
-
-        var obstacle = root.AddComponent<NavMeshObstacle>();
-        obstacle.shape = NavMeshObstacleShape.Capsule;
-        obstacle.center = new Vector3(0, 1.5f, 0);
-        obstacle.radius = 1.7f;
-        obstacle.height = 3f;
-        obstacle.carving = true;
-        var h = root.AddComponent<Health>();
-        h.team = team;
-        h.max = 1400f;
-        h.radius = 1.7f;
-        h.isStructure = true;
-        h.nonSiegeFactor = 0.08f;
-        h.punchTarget = v;
-        var dv = root.AddComponent<DamageVisuals>();
-        dv.smoke = LoopFx(root.transform, "Smoke", new Vector3(0, 4.8f, 0), Smoke());
-        dv.fire = LoopFx(root.transform, "Fire", new Vector3(0, 4.2f, 0), Fire());
-        var fire = new GameObject("FirePoint").transform;
-        fire.SetParent(root.transform, false);
-        fire.localPosition = new Vector3(0, 4.9f, 0.65f);
-        var tower = root.AddComponent<Tower>();
-        tower.firePoint = fire;
-        tower.visual = v;
-        tower.banners = banners.ToArray();
-        SetLayer(root, UnitLayer);
-        return tower;
+        towerBanners.Clear();
+        var paper = PaperArt.Plane(v);
+        const float k = 0.85f;
+        PaperArt.TeamCard(paper, PaperArt.Wachturm(), new Vector3(0, 0, 0.3f), new Vector2(0.5f, 0.01f), k);
+        var flag = new GameObject("Flag").transform;
+        flag.SetParent(paper, false);
+        flag.localPosition = new Vector3(0, 7.95f * k, 0.32f);
+        PaperArt.TeamCard(flag, (PaperArt.Flag(true), PaperArt.Flag(false)), Vector3.zero, new Vector2(8f / 130f, 0.01f), 0.8f);
+        towerBanners.Add(flag);
+        towerFire = new GameObject("FirePoint").transform;
+        towerFire.SetParent(paper, false);
+        towerFire.localPosition = new Vector3(0.4f, 6.2f * k, 0.1f);
     }
 
     // golden eel emblem: the Holy Eel
@@ -851,77 +799,43 @@ public static class BuildGame
         return pivot;
     }
 
-    // ==================================================================== plots
-    static Plot BuildPlot(Transform parent, Team team, Vector3 pos)
-    {
-        var go = new GameObject((team == Team.Ally ? "AllyPlot" : "EnemyPlot"));
-        go.transform.SetParent(parent, false);
-        go.transform.position = pos;
-        go.transform.rotation = Quaternion.LookRotation(new Vector3(0, 0, -Mathf.Sign(pos.z))); // faces the path
-        var t = go.transform;
-        Prim(PrimitiveType.Cube, "Slab", t, new Vector3(0, 0.12f, 0), new Vector3(4.8f, 0.24f, 4.8f), Vector3.zero, plotStone);
-        var rim = Prim(PrimitiveType.Cube, "Rim", t, new Vector3(0, 0.06f, 0), new Vector3(5.4f, 0.12f, 5.4f), Vector3.zero, plotRim);
-        var cloth = team == Team.Ally ? ally : enemy;
-        foreach (var cx in new[] { -2.4f, 2.4f })
-            foreach (var cz in new[] { -2.4f, 2.4f })
-            {
-                Prim(PrimitiveType.Cube, "Stake", t, new Vector3(cx, 0.55f, cz), new Vector3(0.14f, 0.9f, 0.14f), Vector3.zero, wood);
-                Prim(PrimitiveType.Cube, "Ribbon", t, new Vector3(cx, 0.85f, cz), new Vector3(0.18f, 0.18f, 0.18f), Vector3.zero, cloth);
-            }
-        // rubble shown once the building is destroyed
-        var rubble = new GameObject("Rubble").transform;
-        rubble.SetParent(t, false);
-        for (int i = 0; i < 10; i++)
-        {
-            float s = R(0.4f, 1.0f);
-            Prim(PrimitiveType.Cube, "Stone", rubble, new Vector3(R(-1.8f, 1.8f), 0.3f + s * 0.2f, R(-1.8f, 1.8f)), new Vector3(s, s * 0.6f, s * 0.8f), new Vector3(R(-25, 25), R(0, 360), R(-25, 25)), rng.Next(2) == 0 ? stoneCool : stoneWarm);
-        }
-        for (int i = 0; i < 4; i++)
-            Prim(PrimitiveType.Cube, "Beam", rubble, new Vector3(R(-1.5f, 1.5f), 0.4f, R(-1.5f, 1.5f)), new Vector3(0.22f, 0.22f, R(1.6f, 2.6f)), new Vector3(R(-15, 15), R(0, 180), 0), shadow);
-        Outline(go, 0.05f);
-        rubble.gameObject.SetActive(false);
-
-        var col = go.AddComponent<BoxCollider>();
-        col.center = new Vector3(0, 0.12f, 0);
-        col.size = new Vector3(4.8f, 0.24f, 4.8f);
-        var plot = go.AddComponent<Plot>();
-        plot.team = team;
-        plot.rim = rim.GetComponent<Renderer>();
-        plot.rubble = rubble.gameObject;
-        return plot;
-    }
-
     // ==================================================================== buildings
-    static Building BuildingTemplate(Transform templates, string name, System.Action<Transform> visual, float hp)
+    static Building BuildingTemplate(Transform templates, string name, System.Action<Transform> visual, float hp, float radius = 2.8f, float footprint = 4.4f)
     {
         teamParts.Clear();
         stoneParts.Clear();
+        PaperArt.BeginTeam();
         var go = new GameObject(name);
         go.transform.SetParent(templates, false);
         var v = new GameObject("Visual").transform;
         v.SetParent(go.transform, false);
         visual(v);
-        Outline(v.gameObject, 0.06f);
+        var paper = v.Find("Paper");
+        if (paper) paper.gameObject.AddComponent<PaperFacing>().root = go.transform;
 
         var door = new GameObject("Door").transform;
         door.SetParent(go.transform, false);
-        door.localPosition = new Vector3(0, 0, 3.1f);
+        door.localPosition = new Vector3(0, 0, footprint * 0.5f + 0.9f);
 
         var obstacle = go.AddComponent<NavMeshObstacle>();
         obstacle.shape = NavMeshObstacleShape.Box;
         obstacle.center = new Vector3(0, 1.5f, 0);
-        obstacle.size = new Vector3(4.4f, 3f, 4.4f);
+        obstacle.size = new Vector3(footprint, 3f, footprint);
         obstacle.carving = true;
         var h = go.AddComponent<Health>();
         h.max = hp;
-        h.radius = 2.4f;
+        h.radius = radius;
         h.isStructure = true;
         h.punchTarget = v;
         var dv = go.AddComponent<DamageVisuals>();
         dv.smoke = LoopFx(go.transform, "Smoke", new Vector3(0, 3.2f, 0), Smoke());
         dv.fire = LoopFx(go.transform, "Fire", new Vector3(0, 2.4f, 0), Fire());
-        var chimney = v.Find("ChimneyTop");
-        if (chimney) dv.chimney = LoopFx(go.transform, "Chimney", chimney.localPosition, Chimney());
+        var chimney = paper ? paper.Find("ChimneyTop") : null;
+        if (chimney)
+        {
+            dv.chimney = LoopFx(paper, "Chimney", chimney.localPosition, Chimney());
+            dv.chimney.transform.rotation = Quaternion.Euler(-90f, 0f, 0f);
+        }
         var tint = go.AddComponent<TeamTint>();
         tint.parts = teamParts.ToArray();
         tint.allyMaterial = ally;
@@ -929,11 +843,28 @@ public static class BuildGame
         tint.stoneParts = stoneParts.ToArray();
         tint.allyStone = stoneCool;
         tint.enemyStone = stoneWarm;
+        PaperArt.ApplyTeam(tint);
         var b = go.AddComponent<Building>();
         b.door = door;
+        var tr = go.AddComponent<Trainer>();
+        tr.door = door;
         b.visualRoot = v;
         b.tint = tint;
         SetLayer(go, UnitLayer);
+        return b;
+    }
+
+    static Building TowerTemplate(Transform templates)
+    {
+        var b = BuildingTemplate(templates, "Wachturm", Wachturm, 900f, 1.9f, 3.0f);
+        var h = b.GetComponent<Health>();
+        h.nonSiegeFactor = 0.3f;
+        var tower = b.gameObject.AddComponent<Tower>();
+        tower.firePoint = towerFire;
+        tower.banners = towerBanners.ToArray();
+        tower.range = 11f;
+        tower.damageVsUnits = 22f;
+        tower.interval = 1.5f;
         return b;
     }
 
@@ -965,196 +896,79 @@ public static class BuildGame
         c.localPosition = at;
     }
 
-    static void Hasenbau(Transform v)
+    static Transform HouseCard(Transform v, (PaperSprite, PaperSprite) art, float z = 0.4f)
     {
-        Prim(PrimitiveType.Sphere, "Mound", v, new Vector3(0, 0, -0.5f), new Vector3(4.0f, 2.5f, 3.6f), Vector3.zero, meadowDark);
-        Prim(PrimitiveType.Sphere, "Mound2", v, new Vector3(-1.2f, 0.2f, -1.0f), new Vector3(2.4f, 2.2f, 2.4f), Vector3.zero, meadow);
-        for (int i = 0; i < 6; i++)
-        {
-            float a = i * 60f * Mathf.Deg2Rad;
-            Mesh0(cone6, "Tuft", v, new Vector3(Mathf.Cos(a) * 1.1f, 0.95f, Mathf.Sin(a) * 1.0f - 0.6f), new Vector3(0.4f, 0.7f, 0.4f), new Vector3(0, 0, R(-15, 15)), foliageLight);
-        }
-        S(PrimitiveType.Sphere, "ArchL", v, new Vector3(-0.8f, 0.45f, 1.45f), new Vector3(0.55f, 0.95f, 0.55f), Vector3.zero);
-        S(PrimitiveType.Sphere, "ArchR", v, new Vector3(0.8f, 0.45f, 1.45f), new Vector3(0.55f, 0.95f, 0.55f), Vector3.zero);
-        S(PrimitiveType.Cube, "ArchTop", v, new Vector3(0, 1.0f, 1.45f), new Vector3(1.9f, 0.35f, 0.5f), new Vector3(0, 0, 0));
-        Prim(PrimitiveType.Sphere, "Hole", v, new Vector3(0, 0.4f, 1.45f), new Vector3(1.1f, 1.0f, 0.5f), Vector3.zero, shadow);
-        foreach (var e in new[] { new Vector3(-0.2f, 0.55f, 1.68f), new Vector3(0.2f, 0.55f, 1.68f), new Vector3(0.1f, 0.25f, 1.68f), new Vector3(0.32f, 0.27f, 1.66f) })
-            Prim(PrimitiveType.Sphere, "Eye", v, e, new Vector3(0.1f, 0.07f, 0.05f), Vector3.zero, eyeGlow);
-        // bones in front of the burrow
-        Prim(PrimitiveType.Cylinder, "Bone", v, new Vector3(0.9f, 0.08f, 2.4f), new Vector3(0.09f, 0.32f, 0.09f), new Vector3(90, 35, 0), snow);
-        Prim(PrimitiveType.Cylinder, "Bone", v, new Vector3(-0.5f, 0.08f, 2.6f), new Vector3(0.08f, 0.25f, 0.08f), new Vector3(90, -60, 0), snow);
-        Prim(PrimitiveType.Sphere, "Skull", v, new Vector3(1.4f, 0.16f, 2.0f), new Vector3(0.34f, 0.3f, 0.36f), new Vector3(0, -30, 0), snow);
-        Prim(PrimitiveType.Sphere, "SkullEye", v, new Vector3(1.47f, 0.2f, 2.15f), Vector3.one * 0.08f, Vector3.zero, shadow);
-        // warning sign "!!!"
-        Prim(PrimitiveType.Cube, "SignPost", v, new Vector3(-1.75f, 0.75f, 2.0f), new Vector3(0.12f, 1.5f, 0.12f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "SignBoard", v, new Vector3(-1.75f, 1.35f, 2.07f), new Vector3(1.1f, 0.55f, 0.08f), new Vector3(0, 0, -6), wood);
-        var txt = new GameObject("SignText");
-        txt.transform.SetParent(v, false);
-        txt.transform.localPosition = new Vector3(-1.75f, 1.34f, 2.13f);
-        txt.transform.localRotation = Quaternion.Euler(0, 180, -6);
-        var tmp = txt.AddComponent<TMPro.TextMeshPro>();
-        tmp.text = "!!!";
-        tmp.fontSize = 5f;
-        tmp.fontStyle = TMPro.FontStyles.Bold;
-        tmp.alignment = TMPro.TextAlignmentOptions.Center;
-        tmp.color = Palette.Blood;
-        tmp.rectTransform.sizeDelta = new Vector2(1.1f, 0.6f);
-        T(PrimitiveType.Cube, "Pennant", v, new Vector3(-1.45f, 1.85f, 2.0f), new Vector3(0.6f, 0.32f, 0.04f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "PennantPole", v, new Vector3(-1.75f, 1.75f, 2.0f), new Vector3(0.06f, 0.6f, 0.06f), Vector3.zero, wood);
-        // carrots
-        foreach (var c in new[] { new Vector3(1.6f, 0.15f, 1.2f), new Vector3(1.9f, 0.15f, 0.9f) })
-            Mesh0(cone6, "Carrot", v, c, new Vector3(0.18f, 0.5f, 0.18f), new Vector3(100, R(0, 360), 0), Mat("Carrot", Color.Lerp(Palette.Gold, Palette.Enemy, 0.45f), 0.2f));
+        var paper = PaperArt.Plane(v);
+        PaperArt.TeamCard(paper, art, new Vector3(0, 0, z), new Vector2(0.5f, 0.01f));
+        return paper;
     }
 
-    static void Ritterhalle(Transform v)
+    static void Chimney(Transform paper, float x, float y)
     {
-        S(PrimitiveType.Cube, "Walls", v, new Vector3(0, 1.15f, -0.2f), new Vector3(4.2f, 2.3f, 3.0f), Vector3.zero);
-        TM(prism, "Roof", v, new Vector3(0, 2.3f, -0.2f), new Vector3(3.6f, 2.3f, 4.7f), new Vector3(0, 90, 0));
-        Prim(PrimitiveType.Cube, "RidgeBeam", v, new Vector3(0, 4.6f, -0.2f), new Vector3(4.9f, 0.16f, 0.16f), Vector3.zero, bark);
-        S(PrimitiveType.Cube, "Gable", v, new Vector3(0, 2.7f, 1.31f), new Vector3(1.2f, 0.8f, 0.1f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "Door", v, new Vector3(0, 0.85f, 1.32f), new Vector3(1.0f, 1.7f, 0.08f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cylinder, "DoorArch", v, new Vector3(0, 1.7f, 1.32f), new Vector3(1.0f, 0.04f, 1.0f), new Vector3(90, 0, 0), wood);
-        foreach (var bx in new[] { -1.4f, 1.4f })
-        {
-            T(PrimitiveType.Cube, "Banner", v, new Vector3(bx, 1.3f, 1.33f), new Vector3(0.6f, 1.3f, 0.05f), Vector3.zero);
-            Prim(PrimitiveType.Cube, "BannerStripe", v, new Vector3(bx, 1.3f, 1.37f), new Vector3(0.14f, 1.1f, 0.02f), Vector3.zero, gold);
-            Prim(PrimitiveType.Cube, "BannerRod", v, new Vector3(bx, 1.98f, 1.36f), new Vector3(0.75f, 0.06f, 0.06f), Vector3.zero, wood);
-        }
-        foreach (var wx in new[] { -1.2f, 0f, 1.2f })
-            Prim(PrimitiveType.Cube, "Window", v, new Vector3(wx, 1.5f, -1.72f), new Vector3(0.35f, 0.6f, 0.06f), Vector3.zero, shadow);
-        S(PrimitiveType.Cube, "Chimney", v, new Vector3(1.4f, 3.4f, -1.0f), new Vector3(0.5f, 1.8f, 0.5f), Vector3.zero);
-        ChimneyTop(v, new Vector3(1.4f, 4.4f, -1.0f));
-        // weapon rack and a sword in a stone
-        Prim(PrimitiveType.Cube, "Rack", v, new Vector3(2.4f, 0.6f, 1.0f), new Vector3(0.12f, 1.2f, 1.4f), Vector3.zero, wood);
-        foreach (var o in new[] { 0.5f, 0f, -0.5f })
-            Prim(PrimitiveType.Cube, "Spear", v, new Vector3(2.48f, 0.9f, 1.0f + o), new Vector3(0.05f, 1.6f, 0.05f), new Vector3(0, 0, 8), steel);
-        Prim(PrimitiveType.Cube, "Dummy", v, new Vector3(-2.4f, 0.8f, 1.2f), new Vector3(0.1f, 1.6f, 0.1f), Vector3.zero, wood);
-        Prim(PrimitiveType.Sphere, "DummyHay", v, new Vector3(-2.4f, 1.25f, 1.2f), new Vector3(0.6f, 0.75f, 0.45f), Vector3.zero, hay);
-        Prim(PrimitiveType.Cube, "DummyArms", v, new Vector3(-2.4f, 1.3f, 1.2f), new Vector3(1.0f, 0.1f, 0.1f), Vector3.zero, wood);
+        var c = new GameObject("ChimneyTop").transform;
+        c.SetParent(paper, false);
+        c.localPosition = new Vector3(x, y, 0.4f);
     }
 
-    static void Stall(Transform v)
-    {
-        Prim(PrimitiveType.Cube, "Barn", v, new Vector3(0, 1.0f, -0.3f), new Vector3(3.8f, 2.0f, 2.9f), Vector3.zero, wood);
-        foreach (var px in new[] { -1.9f, 1.9f })
-            Prim(PrimitiveType.Cube, "Corner", v, new Vector3(px, 1.0f, 1.15f), new Vector3(0.2f, 2.0f, 0.2f), Vector3.zero, bark);
-        TM(prism, "Roof", v, new Vector3(0, 2.0f, -0.3f), new Vector3(3.5f, 2.1f, 4.3f), new Vector3(0, 90, 0));
-        Prim(PrimitiveType.Cube, "RidgeBeam", v, new Vector3(0, 4.1f, -0.3f), new Vector3(4.5f, 0.15f, 0.15f), Vector3.zero, bark);
-        Prim(PrimitiveType.Cube, "Gable", v, new Vector3(0, 2.3f, 1.16f), new Vector3(1.4f, 0.5f, 0.08f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Door", v, new Vector3(0, 0.85f, 1.18f), new Vector3(1.6f, 1.7f, 0.06f), Vector3.zero, bark);
-        Prim(PrimitiveType.Cube, "DoorX1", v, new Vector3(0, 0.85f, 1.22f), new Vector3(0.12f, 2.2f, 0.04f), new Vector3(0, 0, 43), wood);
-        Prim(PrimitiveType.Cube, "DoorX2", v, new Vector3(0, 0.85f, 1.22f), new Vector3(0.12f, 2.2f, 0.04f), new Vector3(0, 0, -43), wood);
-        T(PrimitiveType.Cube, "Loft", v, new Vector3(0, 2.35f, 1.2f), new Vector3(0.6f, 0.4f, 0.04f), Vector3.zero);
-        // hay bales
-        foreach (var hp in new[] { new Vector3(2.15f, 0.4f, 1.5f), new Vector3(2.3f, 0.4f, 0.4f), new Vector3(2.2f, 1.1f, 0.95f) })
-            Prim(PrimitiveType.Cylinder, "Bale", v, hp, new Vector3(0.75f, 0.45f, 0.75f), new Vector3(90, 0, 0), hay);
-        // fence
-        for (int i = 0; i < 4; i++)
-            Prim(PrimitiveType.Cube, "FencePost", v, new Vector3(-2.3f, 0.45f, -1.5f + i * 1.0f), new Vector3(0.12f, 0.9f, 0.12f), Vector3.zero, wood);
-        foreach (var fy in new[] { 0.35f, 0.7f })
-            Prim(PrimitiveType.Cube, "FenceRail", v, new Vector3(-2.3f, fy, 0f), new Vector3(0.07f, 0.09f, 3.2f), Vector3.zero, wood);
-        // the coconuts that make the hoofbeats
-        Prim(PrimitiveType.Cylinder, "Barrel", v, new Vector3(-1.4f, 0.45f, 2.0f), new Vector3(0.6f, 0.45f, 0.6f), Vector3.zero, wood);
-        Prim(PrimitiveType.Sphere, "Coconut", v, new Vector3(-1.55f, 0.95f, 2.0f), new Vector3(0.3f, 0.2f, 0.3f), Vector3.zero, hair);
-        Prim(PrimitiveType.Sphere, "Coconut", v, new Vector3(-1.25f, 0.95f, 2.05f), new Vector3(0.3f, 0.2f, 0.3f), new Vector3(180, 0, 0), hair);
-        // stick horses leaning on the wall
-        foreach (var sx in new[] { 0.95f, 1.35f })
-        {
-            Prim(PrimitiveType.Cylinder, "Stick", v, new Vector3(sx, 0.7f, 1.3f), new Vector3(0.05f, 0.7f, 0.05f), new Vector3(-12, 0, 0), wood);
-            Prim(PrimitiveType.Cube, "HorseHead", v, new Vector3(sx, 1.45f, 1.42f), new Vector3(0.16f, 0.3f, 0.4f), new Vector3(-40, 0, 0), bark);
-        }
-    }
-
-    static void Kapelle(Transform v)
-    {
-        Prim(PrimitiveType.Cube, "Nave", v, new Vector3(0, 1.2f, -0.6f), new Vector3(2.6f, 2.4f, 3.0f), Vector3.zero, snow);
-        TM(prism, "Roof", v, new Vector3(0, 2.4f, -0.6f), new Vector3(3.0f, 2.2f, 3.3f), Vector3.zero);
-        foreach (var wz in new[] { -1.4f, -0.2f })
-            foreach (var wx in new[] { -1.31f, 1.31f })
-                Prim(PrimitiveType.Cube, "Window", v, new Vector3(wx, 1.4f, wz), new Vector3(0.06f, 0.9f, 0.4f), Vector3.zero, glass);
-        Prim(PrimitiveType.Cube, "Tower", v, new Vector3(0, 1.9f, 1.25f), new Vector3(1.4f, 3.8f, 1.4f), Vector3.zero, snow);
-        Prim(PrimitiveType.Cube, "Belfry", v, new Vector3(0, 3.2f, 1.96f), new Vector3(0.6f, 0.7f, 0.04f), Vector3.zero, shadow);
-        Prim(PrimitiveType.Sphere, "Bell", v, new Vector3(0, 3.15f, 1.9f), new Vector3(0.38f, 0.42f, 0.38f), Vector3.zero, gold);
-        TM(pyramid, "Spire", v, new Vector3(0, 3.8f, 1.25f), new Vector3(1.7f, 2.0f, 1.7f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "CrossV", v, new Vector3(0, 6.25f, 1.25f), new Vector3(0.12f, 0.9f, 0.12f), Vector3.zero, goldGlow);
-        Prim(PrimitiveType.Cube, "CrossH", v, new Vector3(0, 6.4f, 1.25f), new Vector3(0.5f, 0.12f, 0.12f), Vector3.zero, goldGlow);
-        Prim(PrimitiveType.Cylinder, "Rose", v, new Vector3(0, 2.3f, 1.96f), new Vector3(0.6f, 0.03f, 0.6f), new Vector3(90, 0, 0), glass);
-        Prim(PrimitiveType.Cube, "Door", v, new Vector3(0, 0.7f, 1.97f), new Vector3(0.7f, 1.4f, 0.06f), Vector3.zero, wood);
-        T(PrimitiveType.Cube, "Runner", v, new Vector3(0, 0.02f, 2.6f), new Vector3(0.8f, 0.03f, 1.2f), Vector3.zero);
-        // little graveyard
-        foreach (var g in new[] { new Vector3(-1.9f, 0.35f, 0.4f), new Vector3(-1.9f, 0.35f, -0.8f), new Vector3(1.9f, 0.35f, -0.2f) })
-            Prim(PrimitiveType.Cube, "Grave", v, g, new Vector3(0.12f, 0.7f, 0.5f), Vector3.zero, stoneCool);
-    }
-
-    static void Werkstatt(Transform v)
-    {
-        foreach (var px in new[] { -1.8f, 1.8f })
-            foreach (var pz in new[] { -1.2f, 1.2f })
-                Prim(PrimitiveType.Cube, "Post", v, new Vector3(px, 1.05f, pz), new Vector3(0.2f, 2.1f, 0.2f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "BackWall", v, new Vector3(0, 1.0f, -1.3f), new Vector3(3.6f, 2.0f, 0.15f), Vector3.zero, wood);
-        T(PrimitiveType.Cube, "Awning", v, new Vector3(0, 2.25f, 0), new Vector3(4.2f, 0.14f, 3.2f), new Vector3(-12, 0, 0));
-        T(PrimitiveType.Cube, "AwningEdge", v, new Vector3(0, 1.95f, 1.62f), new Vector3(4.2f, 0.3f, 0.06f), Vector3.zero);
-        // half-built catapult
-        Prim(PrimitiveType.Cube, "FrameL", v, new Vector3(-0.5f, 0.25f, 0.2f), new Vector3(0.15f, 0.15f, 1.9f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "FrameR", v, new Vector3(0.5f, 0.25f, 0.2f), new Vector3(0.15f, 0.15f, 1.9f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Upright", v, new Vector3(-0.5f, 0.8f, 0f), new Vector3(0.12f, 1.0f, 0.12f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "ArmLeaning", v, new Vector3(0.2f, 0.7f, -0.6f), new Vector3(0.12f, 0.12f, 1.6f), new Vector3(-30, 20, 0), wood);
-        Prim(PrimitiveType.Cylinder, "Wheel", v, new Vector3(1.3f, 0.35f, 0.9f), new Vector3(0.7f, 0.05f, 0.7f), new Vector3(0, 0, 75), bark);
-        // log pile and workbench
-        for (int i = 0; i < 3; i++)
-            Prim(PrimitiveType.Cylinder, "Log", v, new Vector3(2.4f, 0.22f + (i == 2 ? 0.38f : 0f), 0.2f + (i == 2 ? 0f : i * 0.45f - 0.2f)), new Vector3(0.4f, 0.8f, 0.4f), new Vector3(90, 0, 0), bark);
-        Prim(PrimitiveType.Cube, "Bench", v, new Vector3(-1.2f, 0.5f, -0.8f), new Vector3(1.2f, 0.1f, 0.6f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Hammer", v, new Vector3(-1.2f, 0.6f, -0.8f), new Vector3(0.5f, 0.06f, 0.06f), new Vector3(0, 30, 0), iron);
-        // forge with chimney
-        S(PrimitiveType.Cube, "Forge", v, new Vector3(1.3f, 0.6f, -0.85f), new Vector3(0.9f, 1.2f, 0.7f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "Embers", v, new Vector3(1.3f, 0.75f, -0.48f), new Vector3(0.5f, 0.35f, 0.05f), Vector3.zero, eyeGlow);
-        S(PrimitiveType.Cube, "Chimney", v, new Vector3(1.3f, 2.2f, -0.95f), new Vector3(0.4f, 2.0f, 0.4f), Vector3.zero);
-        ChimneyTop(v, new Vector3(1.3f, 3.3f, -0.95f));
-        // a stunned cow, waiting
-        Cow(v, new Vector3(-2.3f, 0f, 1.3f), 0.8f, new Vector3(0, 60, 0));
-    }
+    static void Hasenbau(Transform v) => HouseCard(v, PaperArt.Hasenbau());
+    static void Ritterhalle(Transform v) => Chimney(HouseCard(v, PaperArt.Ritterhalle()), 1.7f, 3.75f);
+    static void Stall(Transform v) => HouseCard(v, PaperArt.Stall());
+    static void Kapelle(Transform v) => HouseCard(v, PaperArt.Kapelle());
+    static void Werkstatt(Transform v) => Chimney(HouseCard(v, PaperArt.Werkstatt()), 1.2f, 3.25f);
+    static void Goldmine(Transform v) => HouseCard(v, PaperArt.Goldmine(), 0.2f);
+    static void Holzhuette(Transform v) => Chimney(HouseCard(v, PaperArt.Holzhuette()), 0.7f, 3.05f);
 
     static void Sternenstall(Transform v)
     {
-        Prim(PrimitiveType.Cube, "Back", v, new Vector3(0, 0.9f, -1.2f), new Vector3(3.2f, 1.8f, 0.15f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "SideL", v, new Vector3(-1.55f, 0.9f, -0.1f), new Vector3(0.15f, 1.8f, 2.3f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "SideR", v, new Vector3(1.55f, 0.9f, -0.1f), new Vector3(0.15f, 1.8f, 2.3f), Vector3.zero, wood);
-        foreach (var px in new[] { -1.55f, 1.55f })
-            Prim(PrimitiveType.Cube, "FrontPost", v, new Vector3(px, 0.9f, 1.05f), new Vector3(0.18f, 1.8f, 0.18f), Vector3.zero, bark);
-        Mesh0(prism, "Thatch", v, new Vector3(0, 1.8f, -0.1f), new Vector3(3.0f, 1.8f, 3.7f), new Vector3(0, 90, 0), hay);
-        var thatchDark = Mat("ThatchDark", Color.Lerp(Palette.Hay, Palette.Wood, 0.45f), 0.05f);
-        foreach (var f in new[] { 0.12f, 0.4f, 0.68f })
-        {
-            Prim(PrimitiveType.Cube, "ThatchRow", v, new Vector3(0, 1.8f + 1.8f * f, -0.1f + 1.5f * (1f - f)), new Vector3(3.8f, 0.09f, 0.22f), new Vector3(50, 0, 0), thatchDark);
-            Prim(PrimitiveType.Cube, "ThatchRow", v, new Vector3(0, 1.8f + 1.8f * f, -0.1f - 1.5f * (1f - f)), new Vector3(3.8f, 0.09f, 0.22f), new Vector3(-50, 0, 0), thatchDark);
-        }
-        T(PrimitiveType.Cube, "Ridge", v, new Vector3(0, 3.6f, -0.1f), new Vector3(0.2f, 0.14f, 3.9f), new Vector3(0, 90, 0));
-        Prim(PrimitiveType.Cube, "Manger", v, new Vector3(0, 0.35f, -0.3f), new Vector3(1.1f, 0.45f, 0.6f), Vector3.zero, wood);
-        Prim(PrimitiveType.Sphere, "MangerHay", v, new Vector3(0, 0.6f, -0.3f), new Vector3(1.0f, 0.3f, 0.5f), Vector3.zero, hay);
-        Prim(PrimitiveType.Sphere, "Sheep", v, new Vector3(-0.9f, 0.4f, 0.4f), new Vector3(0.8f, 0.6f, 0.6f), Vector3.zero, snow);
-        Prim(PrimitiveType.Sphere, "SheepHead", v, new Vector3(-0.45f, 0.5f, 0.55f), new Vector3(0.28f, 0.28f, 0.3f), Vector3.zero, shadow);
-        // star with a ray of light
+        var paper = HouseCard(v, PaperArt.Sternenstall());
         var star = new GameObject("Star").transform;
-        star.SetParent(v, false);
-        star.localPosition = new Vector3(0, 6.0f, 0.3f);
-        Prim(PrimitiveType.Cube, "StarA", star, Vector3.zero, new Vector3(0.9f, 0.9f, 0.18f), new Vector3(0, 0, 45), goldGlow);
-        Prim(PrimitiveType.Cube, "StarB", star, Vector3.zero, new Vector3(0.9f, 0.9f, 0.18f), Vector3.zero, goldGlow);
-        Prim(PrimitiveType.Sphere, "StarCore", star, Vector3.zero, Vector3.one * 0.55f, Vector3.zero, goldGlow);
+        star.SetParent(paper, false);
+        star.localPosition = new Vector3(0, 4.9f, 0.45f);
+        PaperArt.Card(star, PaperArt.Star(), Vector3.zero, new Vector2(0.5f, 0.5f));
         var spin = star.gameObject.AddComponent<Spinner>();
-        spin.degreesPerSecond = new Vector3(0, 50, 0);
+        spin.degreesPerSecond = new Vector3(0, 0, 35f);
         spin.bobAmplitude = 0.2f;
-        var ray = Prim(PrimitiveType.Cylinder, "LightRay", v, new Vector3(0, 4.8f, 0.3f), new Vector3(0.6f, 1.1f, 0.6f), Vector3.zero, rayMat);
-        ray.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+        PaperArt.Card(paper, PaperArt.StarRay(), new Vector3(0, 4.7f, 0.5f), new Vector2(0.5f, 1f)).shadowCastingMode = ShadowCastingMode.Off;
         var lightGo = new GameObject("StarLight");
         lightGo.transform.SetParent(star, false);
+        lightGo.transform.localPosition = new Vector3(0, 0, -0.6f);
         var l = lightGo.AddComponent<Light>();
         l.type = LightType.Point;
         l.color = Palette.Gold;
         l.range = 6f;
-        l.intensity = 2.5f;
+        l.intensity = 2f;
         l.shadows = LightShadows.None;
-        T(PrimitiveType.Cube, "Pennant", v, new Vector3(1.95f, 2.1f, 1.05f), new Vector3(0.55f, 0.3f, 0.04f), Vector3.zero);
-        Prim(PrimitiveType.Cylinder, "PennantPole", v, new Vector3(1.7f, 1.4f, 1.05f), new Vector3(0.06f, 1.4f, 0.06f), Vector3.zero, wood);
+    }
+
+    // A gold vein: grey rocks studded with glowing crystals. A Goldmine goes on top.
+    static GoldDeposit BuildDeposit(Transform parent, Vector3 pos, int amount)
+    {
+        var root = new GameObject("GoldDeposit");
+        root.transform.SetParent(parent, false);
+        root.transform.position = pos;
+        var vis = new GameObject("Visual").transform;
+        vis.SetParent(root.transform, false);
+        var paper = PaperArt.Plane(vis);
+        PaperArt.Card(paper, PaperArt.GoldRocks(), new Vector3(0, 0, 0.3f), new Vector2(0.5f, 0.02f));
+        var shards = new List<Transform>();
+        foreach (var (x, y, a) in new[] { (-1.0f, 0.45f, 18f), (-0.45f, 0.95f, 6f), (0.15f, 1.1f, -8f), (0.75f, 0.75f, -20f), (1.25f, 0.35f, -30f), (-0.1f, 0.4f, 0f) })
+        {
+            var sh = PaperArt.Card(paper, PaperArt.GoldShard(), new Vector3(x, y, 0.1f), new Vector2(0.5f, 0.05f), R(0.8f, 1.15f)).transform;
+            sh.localRotation = Quaternion.Euler(0, 0, a);
+            shards.Add(sh);
+        }
+        var ob = root.AddComponent<NavMeshObstacle>();
+        ob.shape = NavMeshObstacleShape.Capsule;
+        ob.center = new Vector3(0, 0.6f, 0);
+        ob.radius = 1.5f;
+        ob.height = 1.2f;
+        ob.carving = true;
+        var d = root.AddComponent<GoldDeposit>();
+        d.amount = amount;
+        d.visual = vis;
+        d.shards = shards.ToArray();
+        SetLayer(root, UnitLayer);
+        return d;
     }
 
     static void Cow(Transform parent, Vector3 pos, float s, Vector3 rot)
@@ -1177,26 +991,61 @@ public static class BuildGame
     }
 
     // ==================================================================== units
+    // A wobbly cartoon eye: white ball, flat dark pupil that GooglyEyes rolls around.
+    static void Googly(Transform parent, Vector3 lp, float size, float yaw = 0f, Material pupil = null)
+    {
+        var eye = Prim(PrimitiveType.Sphere, "GooglyEye", parent, lp, new Vector3(size, size, size * 0.6f), new Vector3(0, yaw, 0), snow);
+        Prim(PrimitiveType.Sphere, "Pupil", eye.transform, new Vector3(0, -0.2f, 0.4f), new Vector3(0.52f, 0.52f, 0.25f), Vector3.zero, pupil ? pupil : pupilMat);
+    }
+
+    static void AttachGoogly(GameObject go)
+    {
+        var pupils = new List<Transform>();
+        foreach (var t in go.GetComponentsInChildren<Transform>(true))
+            if (t.name == "Pupil") pupils.Add(t);
+        if (pupils.Count == 0) return;
+        var g = go.AddComponent<GooglyEyes>();
+        g.pupils = pupils.ToArray();
+        g.depth = -0.4f; // in front of the painted eye white
+    }
+
+    // Units are paper puppets: Paper (faces the camera, flips to the walking
+    // direction) > Body (bobs) > the painted pieces; limbs are pinned joints.
     static GameObject UnitRoot(Transform templates, string name, float bodyY, out Transform body)
     {
         teamParts.Clear();
+        PaperArt.BeginTeam();
         var go = new GameObject(name);
         go.transform.SetParent(templates, false);
+        var paper = PaperArt.Plane(go.transform);
+        var face = paper.gameObject.AddComponent<PaperFacing>();
+        face.root = go.transform;
+        face.flip = true;
         body = new GameObject("Body").transform;
-        body.SetParent(go.transform, false);
+        body.SetParent(paper, false);
         body.localPosition = new Vector3(0, bodyY, 0);
         return go;
+    }
+
+    static Transform PaperOf(GameObject go) => go.transform.Find("Paper");
+
+    // eye whites of PaperArt's Head(c, r) on a card w cu wide, pivot at its bottom centre
+    static void HeadEyes(Transform body, float sheetW, Vector2 c, float r, float y0 = 0f)
+    {
+        foreach (var dx in new[] { -0.27f, 0.33f })
+            PaperArt.Eye(body, new Vector3((c.x + dx * r - sheetW * 0.5f) / 100f, y0 + (c.y + 0.2f * r) / 100f, 0f), 0.54f * r / 100f);
     }
 
     static T FinishUnit<T>(GameObject go, Transform body, float bodyY, float scale, UnitKind kind, string display,
         float hp, float dmg, float structMult, float interval, float range, float aggro, float speed, float agentRadius) where T : Unit
     {
         go.transform.localScale = Vector3.one * scale;
-        Outline(go, 0.035f);
         // team ring on the ground: tells red from blue at a glance
-        var ring = Mesh0(torus, "TeamRing", go.transform, new Vector3(0, 0.04f, 0), new Vector3(agentRadius * 2.6f, 0.15f, agentRadius * 2.6f), Vector3.zero, ally);
-        ring.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
-        teamParts.Add(ring.GetComponent<Renderer>());
+        var ring = new GameObject("TeamRing").transform;
+        ring.SetParent(go.transform, false);
+        ring.localPosition = new Vector3(0, 0.04f, 0);
+        ring.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        PaperArt.TeamCard(ring, PaperArt.TeamRing(), Vector3.zero, new Vector2(0.5f, 0.5f), agentRadius * 2.5f).shadowCastingMode = ShadowCastingMode.Off;
         SetLayer(go, UnitLayer);
         var agent = go.AddComponent<NavMeshAgent>();
         agent.radius = agentRadius;
@@ -1214,6 +1063,8 @@ public static class BuildGame
         tint.parts = teamParts.ToArray();
         tint.allyMaterial = ally;
         tint.enemyMaterial = enemy;
+        PaperArt.ApplyTeam(tint);
+        AttachGoogly(go);
         var u = go.AddComponent<T>();
         u.kind = kind;
         u.displayName = display;
@@ -1230,32 +1081,13 @@ public static class BuildGame
 
     static Unit RabbitTemplate(Transform templates)
     {
-        var go = UnitRoot(templates, "Rabbit", 0.42f, out var b);
-        Prim(PrimitiveType.Sphere, "Torso", b, new Vector3(0, 0, -0.05f), new Vector3(0.72f, 0.62f, 0.85f), Vector3.zero, snow);
-        Prim(PrimitiveType.Sphere, "Head", b, new Vector3(0, 0.32f, 0.33f), Vector3.one * 0.5f, Vector3.zero, snow);
-        Prim(PrimitiveType.Sphere, "Cheeks", b, new Vector3(0, 0.25f, 0.43f), new Vector3(0.42f, 0.28f, 0.3f), Vector3.zero, snow);
-        foreach (var ex in new[] { -0.13f, 0.13f })
-            Prim(PrimitiveType.Sphere, "Eye", b, new Vector3(ex, 0.4f, 0.53f), new Vector3(0.1f, 0.11f, 0.06f), Vector3.zero, eyeGlow);
-        Prim(PrimitiveType.Sphere, "Nose", b, new Vector3(0, 0.3f, 0.59f), Vector3.one * 0.08f, Vector3.zero, pink);
-        Prim(PrimitiveType.Cube, "Teeth", b, new Vector3(0, 0.17f, 0.56f), new Vector3(0.1f, 0.09f, 0.03f), Vector3.zero, snow);
-        var earL = new GameObject("EarL").transform;
-        earL.SetParent(b, false);
-        earL.localPosition = new Vector3(-0.1f, 0.52f, 0.28f);
-        earL.localEulerAngles = new Vector3(-10, 0, 12);
-        Prim(PrimitiveType.Sphere, "Ear", earL, new Vector3(0, 0.26f, 0), new Vector3(0.15f, 0.58f, 0.09f), Vector3.zero, snow);
-        Prim(PrimitiveType.Sphere, "Inner", earL, new Vector3(0, 0.26f, 0.03f), new Vector3(0.08f, 0.42f, 0.04f), Vector3.zero, pink);
-        var earR = new GameObject("EarR").transform;
-        earR.SetParent(b, false);
-        earR.localPosition = new Vector3(0.1f, 0.52f, 0.28f);
-        earR.localEulerAngles = new Vector3(-10, 0, -12);
-        Prim(PrimitiveType.Sphere, "Ear", earR, new Vector3(0, 0.26f, 0), new Vector3(0.15f, 0.58f, 0.09f), Vector3.zero, snow);
-        Prim(PrimitiveType.Sphere, "Inner", earR, new Vector3(0, 0.26f, 0.03f), new Vector3(0.08f, 0.42f, 0.04f), Vector3.zero, pink);
-        T(PrimitiveType.Cylinder, "Scarf", b, new Vector3(0, 0.13f, 0.2f), new Vector3(0.5f, 0.05f, 0.5f), new Vector3(15, 0, 0));
-        T(PrimitiveType.Cube, "ScarfTail", b, new Vector3(0.18f, 0.0f, 0.38f), new Vector3(0.1f, 0.25f, 0.04f), new Vector3(0, 0, 20));
-        Prim(PrimitiveType.Sphere, "Tail", b, new Vector3(0, 0.05f, -0.5f), Vector3.one * 0.24f, Vector3.zero, snow);
-        foreach (var fx in new[] { -0.18f, 0.18f })
-            Prim(PrimitiveType.Sphere, "Foot", b, new Vector3(fx, -0.28f, 0.02f), new Vector3(0.18f, 0.1f, 0.38f), Vector3.zero, snow);
-        var r = FinishUnit<Rabbit>(go, b, 0.42f, 1.15f, UnitKind.Rabbit, "Weißer Hase", 34f, 7f, 0.4f, 0.65f, 0.9f, 7f, 5.2f, 0.32f);
+        var go = UnitRoot(templates, "Rabbit", 0f, out var b);
+        var earL = PaperArt.Joint(b, "EarL", new Vector3(0.13f, 0.66f, 0.02f), PaperArt.RabbitEar(), new Vector2(0.5f, 0.06f));
+        PaperArt.TeamCard(b, PaperArt.RabbitBody(), Vector3.zero, new Vector2(0.5f, 0f));
+        var earR = PaperArt.Joint(b, "EarR", new Vector3(0.24f, 0.68f, -0.02f), PaperArt.RabbitEar(), new Vector2(0.5f, 0.06f));
+        PaperArt.Eye(b, new Vector3(0.22f, 0.58f, 0f), 0.15f, red: true);
+        PaperArt.Eye(b, new Vector3(0.36f, 0.57f, 0f), 0.12f, red: true);
+        var r = FinishUnit<Rabbit>(go, b, 0f, 1.15f, UnitKind.Rabbit, "Weißer Hase", 34f, 7f, 0.4f, 0.65f, 0.9f, 7f, 5.2f, 0.32f);
         r.earL = earL;
         r.earR = earR;
         r.attackLines = new[] { "knabber", "knabber knabber" };
@@ -1264,104 +1096,47 @@ public static class BuildGame
 
     static Unit KnightTemplate(Transform templates)
     {
-        var go = UnitRoot(templates, "BlackKnight", 0.95f, out var b);
-        var legs = new Transform[2];
-        for (int i = 0; i < 2; i++)
-        {
-            var leg = new GameObject(i == 0 ? "LegL" : "LegR").transform;
-            leg.SetParent(go.transform, false);
-            leg.localPosition = new Vector3(i == 0 ? -0.16f : 0.16f, 0.62f, 0);
-            Prim(PrimitiveType.Capsule, "Leg", leg, new Vector3(0, -0.3f, 0), new Vector3(0.22f, 0.3f, 0.22f), Vector3.zero, iron);
-            Prim(PrimitiveType.Cube, "Boot", leg, new Vector3(0, -0.56f, 0.06f), new Vector3(0.22f, 0.13f, 0.34f), Vector3.zero, shadow);
-            legs[i] = leg;
-        }
-        Prim(PrimitiveType.Capsule, "Torso", b, new Vector3(0, 0.12f, 0), new Vector3(0.62f, 0.45f, 0.48f), Vector3.zero, iron);
-        T(PrimitiveType.Cube, "Belt", b, new Vector3(0, -0.2f, 0), new Vector3(0.64f, 0.11f, 0.5f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "Buckle", b, new Vector3(0, -0.2f, 0.26f), new Vector3(0.12f, 0.1f, 0.03f), Vector3.zero, gold);
-        Prim(PrimitiveType.Cylinder, "Helm", b, new Vector3(0, 0.72f, 0), new Vector3(0.44f, 0.24f, 0.44f), Vector3.zero, iron);
-        Prim(PrimitiveType.Sphere, "HelmTop", b, new Vector3(0, 0.93f, 0), new Vector3(0.44f, 0.3f, 0.44f), Vector3.zero, iron);
-        Prim(PrimitiveType.Cube, "Visor", b, new Vector3(0, 0.74f, 0.22f), new Vector3(0.32f, 0.05f, 0.03f), Vector3.zero, eyeGlow);
-        T(PrimitiveType.Cube, "Plume", b, new Vector3(0, 1.1f, -0.05f), new Vector3(0.07f, 0.22f, 0.4f), new Vector3(-10, 0, 0));
-        foreach (var sx in new[] { -0.36f, 0.36f })
-            Prim(PrimitiveType.Sphere, "Pauldron", b, new Vector3(sx, 0.36f, 0), new Vector3(0.32f, 0.26f, 0.34f), Vector3.zero, iron);
-        var shieldArm = new GameObject("ShieldArm").transform;
-        shieldArm.SetParent(b, false);
-        shieldArm.localPosition = new Vector3(-0.44f, 0.3f, 0);
-        Prim(PrimitiveType.Capsule, "Arm", shieldArm, new Vector3(0, -0.22f, 0), new Vector3(0.17f, 0.22f, 0.17f), Vector3.zero, iron);
-        T(PrimitiveType.Cube, "Shield", shieldArm, new Vector3(-0.09f, -0.3f, 0.16f), new Vector3(0.07f, 0.62f, 0.5f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "ShieldCrossV", shieldArm, new Vector3(-0.13f, -0.3f, 0.16f), new Vector3(0.02f, 0.46f, 0.08f), Vector3.zero, gold);
-        Prim(PrimitiveType.Cube, "ShieldCrossH", shieldArm, new Vector3(-0.13f, -0.22f, 0.16f), new Vector3(0.02f, 0.08f, 0.36f), Vector3.zero, gold);
-        var swordArm = new GameObject("SwordArm").transform;
-        swordArm.SetParent(b, false);
-        swordArm.localPosition = new Vector3(0.44f, 0.3f, 0);
-        Prim(PrimitiveType.Capsule, "Arm", swordArm, new Vector3(0, -0.22f, 0), new Vector3(0.17f, 0.22f, 0.17f), Vector3.zero, iron);
-        Prim(PrimitiveType.Cube, "Blade", swordArm, new Vector3(0.04f, -0.42f, 0.55f), new Vector3(0.06f, 0.04f, 0.9f), Vector3.zero, steel);
-        Prim(PrimitiveType.Cube, "Guard", swordArm, new Vector3(0.04f, -0.42f, 0.08f), new Vector3(0.28f, 0.05f, 0.05f), Vector3.zero, gold);
-        var k = FinishUnit<BlackKnight>(go, b, 0.95f, 1.3f, UnitKind.BlackKnight, "Schwarzer Ritter", 170f, 13f, 1f, 1.1f, 1.3f, 6.5f, 3.2f, 0.4f);
+        var go = UnitRoot(templates, "BlackKnight", 0.52f, out var b);
+        var paper = PaperOf(go);
+        var legL = PaperArt.Joint(paper, "LegL", new Vector3(-0.09f, 0.56f, 0.03f), PaperArt.KnightLeg(), new Vector2(14f / 34f, 56f / 62f));
+        var legR = PaperArt.Joint(paper, "LegR", new Vector3(0.09f, 0.56f, 0.02f), PaperArt.KnightLeg(), new Vector2(14f / 34f, 56f / 62f));
+        PaperArt.TeamCard(b, PaperArt.KnightPlume(), new Vector3(0.02f, 1.08f, 0.02f), new Vector2(0.15f, 0.35f));
+        PaperArt.TeamCard(b, PaperArt.KnightTorso(), Vector3.zero, new Vector2(0.5f, 0f));
+        PaperArt.Eye(b, new Vector3(-0.05f, 0.84f, 0f), 0.13f);
+        PaperArt.Eye(b, new Vector3(0.12f, 0.84f, 0f), 0.13f);
+        var swordArm = PaperArt.Joint(b, "SwordArm", new Vector3(0.3f, 0.62f, -0.04f), PaperArt.KnightSwordArm(), new Vector2(14f / 120f, 56f / 64f));
+        swordArm.localRotation = Quaternion.Euler(0, 0, 35f);
+        var shieldArm = PaperArt.TeamJoint(b, "ShieldArm", new Vector3(-0.26f, 0.62f, -0.06f), PaperArt.KnightShieldArm(), new Vector2(20f / 64f, 68f / 76f));
+        shieldArm.localRotation = Quaternion.Euler(0, 0, 25f);
+        var k = FinishUnit<BlackKnight>(go, b, 0.52f, 1.3f, UnitKind.BlackKnight, "Schwarzer Ritter", 170f, 13f, 1f, 1.1f, 1.3f, 6.5f, 3.2f, 0.4f);
         k.shieldArm = shieldArm;
         k.swordArm = swordArm;
-        k.legL = legs[0];
-        k.legR = legs[1];
+        k.legL = legL;
+        k.legR = legR;
         return k;
     }
 
     static Unit RiderTemplate(Transform templates)
     {
-        var go = UnitRoot(templates, "HobbyRider", 0.9f, out var b);
-        foreach (var lx in new[] { -0.15f, 0.15f })
-        {
-            Prim(PrimitiveType.Capsule, "Leg", b, new Vector3(lx, -0.48f, 0), new Vector3(0.2f, 0.3f, 0.2f), Vector3.zero, shadow);
-            Prim(PrimitiveType.Cube, "Boot", b, new Vector3(lx, -0.78f, 0.06f), new Vector3(0.2f, 0.12f, 0.3f), Vector3.zero, bark);
-        }
-        Prim(PrimitiveType.Capsule, "Mail", b, new Vector3(0, 0.12f, 0), new Vector3(0.56f, 0.42f, 0.46f), Vector3.zero, steel);
-        T(PrimitiveType.Cube, "Tabard", b, new Vector3(0, 0.08f, 0.0f), new Vector3(0.5f, 0.6f, 0.5f), Vector3.zero);
-        Prim(PrimitiveType.Cube, "Belt", b, new Vector3(0, -0.17f, 0), new Vector3(0.54f, 0.08f, 0.54f), Vector3.zero, bark);
-        Prim(PrimitiveType.Sphere, "Head", b, new Vector3(0, 0.66f, 0), Vector3.one * 0.38f, Vector3.zero, skin);
-        Prim(PrimitiveType.Sphere, "Beard", b, new Vector3(0, 0.56f, 0.12f), new Vector3(0.3f, 0.24f, 0.2f), Vector3.zero, hair);
-        Prim(PrimitiveType.Cylinder, "Helmet", b, new Vector3(0, 0.82f, 0), new Vector3(0.42f, 0.1f, 0.42f), Vector3.zero, steel);
-        T(PrimitiveType.Sphere, "Plume", b, new Vector3(0, 0.98f, -0.05f), new Vector3(0.12f, 0.2f, 0.3f), Vector3.zero);
-        // arms holding coconut halves
-        foreach (var ax in new[] { -0.32f, 0.32f })
-        {
-            Prim(PrimitiveType.Capsule, "Arm", b, new Vector3(ax, 0.15f, 0.15f), new Vector3(0.14f, 0.2f, 0.14f), new Vector3(60, 0, 0), steel);
-            Prim(PrimitiveType.Sphere, "Coconut", b, new Vector3(ax * 0.75f, 0.2f, 0.4f), new Vector3(0.2f, 0.14f, 0.2f), new Vector3(0, 0, ax > 0 ? 90 : -90), hair);
-        }
-        // the stick horse
-        var horse = new GameObject("HorseHead").transform;
-        horse.SetParent(b, false);
-        horse.localPosition = new Vector3(0, -0.25f, 0.45f);
-        Prim(PrimitiveType.Cylinder, "Stick", horse, new Vector3(0, -0.05f, -0.45f), new Vector3(0.06f, 0.55f, 0.06f), new Vector3(72, 0, 0), wood);
-        Prim(PrimitiveType.Cube, "Head", horse, new Vector3(0, 0.28f, 0.08f), new Vector3(0.18f, 0.34f, 0.46f), new Vector3(-30, 0, 0), bark);
-        Prim(PrimitiveType.Cube, "Mane", horse, new Vector3(0, 0.45f, -0.05f), new Vector3(0.06f, 0.3f, 0.3f), new Vector3(-30, 0, 0), shadow);
-        Prim(PrimitiveType.Sphere, "Eye", horse, new Vector3(0.1f, 0.35f, 0.15f), Vector3.one * 0.06f, Vector3.zero, shadow);
-        T(PrimitiveType.Cube, "Bridle", horse, new Vector3(0, 0.2f, 0.22f), new Vector3(0.2f, 0.05f, 0.05f), new Vector3(-30, 0, 0));
-        var r = FinishUnit<HobbyRider>(go, b, 0.9f, 1.25f, UnitKind.Rider, "Steckenpferd-Reiter", 75f, 9f, 0.7f, 0.8f, 1.2f, 7f, 6.5f, 0.36f);
+        var go = UnitRoot(templates, "HobbyRider", 0f, out var b);
+        PaperArt.TeamCard(b, PaperArt.RiderBody(), Vector3.zero, new Vector2(0.5f, 0f));
+        HeadEyes(b, 100, new Vector2(52, 140), 24);
+        var horse = PaperArt.Joint(b, "HorseHead", new Vector3(0.02f, 0.5f, -0.05f), PaperArt.HorseHead(), new Vector2(36f / 110f, 25f / 80f));
+        PaperArt.Eye(horse, new Vector3(0.5f, 0.37f, -0.01f), 0.11f);
+        var r = FinishUnit<HobbyRider>(go, b, 0f, 1.25f, UnitKind.Rider, "Steckenpferd-Reiter", 75f, 9f, 0.7f, 0.8f, 1.2f, 7f, 6.5f, 0.36f);
         r.horseHead = horse;
         return r;
     }
 
     static Unit MonkTemplate(Transform templates)
     {
-        var go = UnitRoot(templates, "GrenadeMonk", 0.05f, out var b);
-        Mesh0(cone, "Robe", b, Vector3.zero, new Vector3(0.9f, 1.4f, 0.9f), Vector3.zero, robe);
-        T(PrimitiveType.Cylinder, "Rope", b, new Vector3(0, 0.62f, 0), new Vector3(0.44f, 0.04f, 0.44f), Vector3.zero);
-        T(PrimitiveType.Cube, "RopeEnd", b, new Vector3(0.15f, 0.42f, 0.2f), new Vector3(0.05f, 0.35f, 0.05f), new Vector3(0, 0, 8));
-        Prim(PrimitiveType.Sphere, "Hood", b, new Vector3(0, 1.38f, -0.03f), Vector3.one * 0.46f, Vector3.zero, robe);
-        Prim(PrimitiveType.Sphere, "Face", b, new Vector3(0, 1.34f, 0.12f), new Vector3(0.28f, 0.3f, 0.24f), Vector3.zero, skin);
-        Mesh0(cone6, "HoodTip", b, new Vector3(0, 1.48f, -0.15f), new Vector3(0.3f, 0.4f, 0.3f), new Vector3(-50, 0, 0), robe);
-        Prim(PrimitiveType.Cube, "Book", b, new Vector3(-0.25f, 0.92f, 0.3f), new Vector3(0.26f, 0.32f, 0.09f), new Vector3(15, 20, 0), bark);
-        Prim(PrimitiveType.Cube, "BookCross", b, new Vector3(-0.24f, 0.93f, 0.35f), new Vector3(0.05f, 0.18f, 0.02f), new Vector3(15, 20, 0), gold);
-        var arm = new GameObject("ThrowArm").transform;
-        arm.SetParent(b, false);
-        arm.localPosition = new Vector3(0.33f, 1.08f, 0);
-        Prim(PrimitiveType.Capsule, "Sleeve", arm, new Vector3(0, -0.2f, 0.06f), new Vector3(0.18f, 0.22f, 0.18f), new Vector3(-20, 0, 0), robe);
-        var grenade = new GameObject("Grenade").transform;
-        grenade.SetParent(arm, false);
-        grenade.localPosition = new Vector3(0, -0.42f, 0.16f);
-        Prim(PrimitiveType.Sphere, "Orb", grenade, Vector3.zero, Vector3.one * 0.26f, Vector3.zero, goldGlow);
-        Prim(PrimitiveType.Cube, "CrossV", grenade, new Vector3(0, 0.2f, 0), new Vector3(0.05f, 0.18f, 0.05f), Vector3.zero, gold);
-        Prim(PrimitiveType.Cube, "CrossH", grenade, new Vector3(0, 0.22f, 0), new Vector3(0.13f, 0.05f, 0.05f), Vector3.zero, gold);
-        var m = FinishUnit<GrenadeMonk>(go, b, 0.05f, 1.25f, UnitKind.Monk, "Granatenmönch", 60f, 50f, 1.3f, 5f, 7f, 9f, 3f, 0.38f);
+        var go = UnitRoot(templates, "GrenadeMonk", 0f, out var b);
+        PaperArt.TeamCard(b, PaperArt.MonkBody(), Vector3.zero, new Vector2(0.5f, 0f));
+        PaperArt.Eye(b, new Vector3(0f, 1.32f, 0f), 0.11f);
+        PaperArt.Eye(b, new Vector3(0.14f, 1.32f, 0f), 0.11f);
+        var arm = PaperArt.Joint(b, "ThrowArm", new Vector3(0.16f, 1.06f, -0.03f), PaperArt.MonkArm(), new Vector2(0.5f, 54f / 62f));
+        var grenade = PaperArt.Card(arm, PaperArt.Grenade(), new Vector3(0.03f, -0.46f, -0.01f), new Vector2(0.5f, 0.35f)).transform;
+        var m = FinishUnit<GrenadeMonk>(go, b, 0f, 1.25f, UnitKind.Monk, "Granatenmönch", 60f, 50f, 1.3f, 5f, 7f, 9f, 3f, 0.38f);
         m.throwArm = arm;
         m.grenade = grenade;
         return m;
@@ -1369,68 +1144,57 @@ public static class BuildGame
 
     static Unit CatapultTemplate(Transform templates)
     {
-        var go = UnitRoot(templates, "Catapult", 0.55f, out var b);
-        foreach (var sx in new[] { -0.55f, 0.55f })
-        {
-            Prim(PrimitiveType.Cube, "Rail", b, new Vector3(sx, 0, 0), new Vector3(0.16f, 0.16f, 2.0f), Vector3.zero, wood);
-            Prim(PrimitiveType.Cube, "Upright", b, new Vector3(sx * 0.9f, 0.5f, -0.1f), new Vector3(0.13f, 1.0f, 0.13f), Vector3.zero, wood);
-            Prim(PrimitiveType.Cube, "Brace", b, new Vector3(sx * 0.9f, 0.4f, 0.25f), new Vector3(0.1f, 0.9f, 0.1f), new Vector3(-35, 0, 0), wood);
-        }
-        foreach (var cz in new[] { -0.85f, 0.85f })
-            Prim(PrimitiveType.Cube, "Cross", b, new Vector3(0, 0, cz), new Vector3(1.26f, 0.15f, 0.15f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Axle", b, new Vector3(0, 0.95f, -0.1f), new Vector3(1.15f, 0.1f, 0.1f), Vector3.zero, iron);
-        Prim(PrimitiveType.Cube, "Stop", b, new Vector3(0, 1.0f, 0.25f), new Vector3(1.0f, 0.15f, 0.15f), Vector3.zero, wood);
-        T(PrimitiveType.Cube, "Flag", b, new Vector3(0.85f, 1.25f, -0.9f), new Vector3(0.5f, 0.3f, 0.04f), new Vector3(0, 90, 0));
-        Prim(PrimitiveType.Cylinder, "FlagPole", b, new Vector3(0.62f, 0.7f, -0.9f), new Vector3(0.05f, 0.7f, 0.05f), Vector3.zero, wood);
-        T(PrimitiveType.Cube, "Trim", b, new Vector3(0, 0.08f, 0.93f), new Vector3(1.2f, 0.1f, 0.03f), Vector3.zero);
-        var arm = new GameObject("Arm").transform;
-        arm.SetParent(b, false);
-        arm.localPosition = new Vector3(0, 0.95f, -0.1f);
-        arm.localEulerAngles = new Vector3(-15, 0, 0);
-        Prim(PrimitiveType.Cube, "Beam", arm, new Vector3(0, 0, -0.7f), new Vector3(0.13f, 0.13f, 1.5f), Vector3.zero, wood);
-        Prim(PrimitiveType.Cube, "Bucket", arm, new Vector3(0, 0.08f, -1.4f), new Vector3(0.42f, 0.14f, 0.42f), Vector3.zero, bark);
-        var rock = Prim(PrimitiveType.Sphere, "Rock", arm, new Vector3(0, 0.3f, -1.4f), Vector3.one * 0.42f, Vector3.zero, stoneCool);
+        var go = UnitRoot(templates, "Catapult", 0f, out var b);
+        var paper = PaperOf(go);
+        var arm = PaperArt.Joint(b, "Arm", new Vector3(0.07f, 1.0f, 0.01f), PaperArt.CatapultArm(), new Vector2(128f / 140f, 0.5f));
+        arm.localRotation = Quaternion.Euler(0, 0, 15f);
+        var rock = PaperArt.Card(arm, PaperArt.Boulder(), new Vector3(-1.08f, 0.1f, -0.01f), new Vector2(0.5f, 0.2f)).transform;
+        PaperArt.TeamCard(b, PaperArt.CatapultFrame(), Vector3.zero, new Vector2(0.5f, 0f));
+        PaperArt.Eye(b, new Vector3(0.79f, 0.7f, 0f), 0.16f);
+        PaperArt.Eye(b, new Vector3(0.93f, 0.7f, 0f), 0.14f);
         var wheels = new List<Transform>();
-        foreach (var wx in new[] { -0.72f, 0.72f })
-            foreach (var wz in new[] { -0.65f, 0.65f })
-            {
-                var w = Prim(PrimitiveType.Cylinder, "Wheel", go.transform, new Vector3(wx, 0.32f, wz), new Vector3(0.64f, 0.06f, 0.64f), new Vector3(0, 0, 90), wood);
-                Prim(PrimitiveType.Cube, "Spoke", w.transform, Vector3.zero, new Vector3(0.12f, 1.2f, 0.95f), Vector3.zero, bark);
-                Prim(PrimitiveType.Cube, "Spoke2", w.transform, Vector3.zero, new Vector3(0.95f, 1.2f, 0.12f), Vector3.zero, bark);
-                wheels.Add(w.transform);
-            }
-        var c = FinishUnit<Catapult>(go, b, 0.55f, 1.1f, UnitKind.Catapult, "Katapult", 130f, 30f, 2.5f, 5.5f, 10f, 11f, 2.3f, 0.75f);
+        foreach (var wx in new[] { -0.6f, 0.6f })
+            wheels.Add(PaperArt.Joint(paper, "Wheel", new Vector3(wx, 0.3f, -0.05f), PaperArt.Wheel(), new Vector2(0.5f, 0.5f)));
+        var c = FinishUnit<Catapult>(go, b, 0f, 1.1f, UnitKind.Catapult, "Katapult", 130f, 30f, 2.5f, 5.5f, 10f, 11f, 2.3f, 0.75f);
         c.arm = arm;
-        c.loadedRock = rock.transform;
+        c.loadedRock = rock;
         c.wheels = wheels.ToArray();
         return c;
     }
 
+    // Knecht: a farmhand in nothing but short trousers, googly eyes, a big nose
+    // and a hatchet. Carries a gold sack on his back or a log on his shoulder.
+    static Unit PeasantTemplate(Transform templates)
+    {
+        var go = UnitRoot(templates, "Peasant", 0f, out var b);
+        var sack = PaperArt.Card(b, PaperArt.GoldSack(), new Vector3(-0.3f, 0.92f, 0.03f), new Vector2(0.5f, 0.5f)).transform;
+        PaperArt.TeamCard(b, PaperArt.PeasantBody(), Vector3.zero, new Vector2(0.5f, 0f));
+        HeadEyes(b, 100, new Vector2(50, 140), 28);
+        var log = PaperArt.Card(b, PaperArt.Log(), new Vector3(-0.12f, 1.16f, -0.05f), new Vector2(0.5f, 0.5f)).transform;
+        log.localRotation = Quaternion.Euler(0, 0, 12f);
+        var arm = PaperArt.Joint(b, "ToolArm", new Vector3(0.14f, 1.1f, -0.03f), PaperArt.PeasantArm(), new Vector2(15f / 90f, 54f / 62f));
+        arm.localRotation = Quaternion.Euler(0, 0, 20f);
+        var p = FinishUnit<Peasant>(go, b, 0f, 1.1f, UnitKind.Peasant, "Knecht", 60f, 4f, 0.5f, 1.2f, 0.8f, 0f, 3.6f, 0.32f);
+        p.toolArm = arm;
+        p.goldSack = sack.gameObject;
+        p.log = log.gameObject;
+        p.leash = 4f;
+        sack.gameObject.SetActive(false);
+        log.gameObject.SetActive(false);
+        return p;
+    }
+
     static Unit ProphetTemplate(Transform templates)
     {
-        var go = UnitRoot(templates, "Prophet", 0.05f, out var b);
-        Mesh0(cone, "Robe", b, Vector3.zero, new Vector3(0.85f, 1.45f, 0.85f), Vector3.zero, allyLight);
-        T(PrimitiveType.Cylinder, "Sash", b, new Vector3(0, 0.66f, 0), new Vector3(0.42f, 0.05f, 0.42f), Vector3.zero);
-        T(PrimitiveType.Cube, "Stole", b, new Vector3(0, 0.95f, 0.2f), new Vector3(0.12f, 0.6f, 0.04f), new Vector3(-12, 0, 0));
-        Prim(PrimitiveType.Sphere, "Head", b, new Vector3(0, 1.42f, 0), Vector3.one * 0.36f, Vector3.zero, skin);
-        Prim(PrimitiveType.Sphere, "Hair", b, new Vector3(0, 1.48f, -0.05f), Vector3.one * 0.38f, Vector3.zero, snow);
-        Mesh0(cone6, "Beard", b, new Vector3(0, 1.34f, 0.13f), new Vector3(0.3f, 0.45f, 0.22f), new Vector3(180, 0, 0), snow);
-        Transform Arm(string n, float x)
-        {
-            var a = new GameObject(n).transform;
-            a.SetParent(b, false);
-            a.localPosition = new Vector3(x, 1.12f, 0);
-            Prim(PrimitiveType.Capsule, "Sleeve", a, new Vector3(0, -0.22f, 0.04f), new Vector3(0.17f, 0.24f, 0.17f), Vector3.zero, allyLight);
-            Prim(PrimitiveType.Sphere, "Hand", a, new Vector3(0, -0.48f, 0.05f), Vector3.one * 0.12f, Vector3.zero, skin);
-            return a;
-        }
-        var armL = Arm("ArmL", -0.3f);
-        var armR = Arm("ArmR", 0.3f);
-        Prim(PrimitiveType.Cylinder, "Staff", armR, new Vector3(0.05f, -0.4f, 0.12f), new Vector3(0.06f, 0.85f, 0.06f), Vector3.zero, wood);
+        var go = UnitRoot(templates, "Prophet", 0f, out var b);
         var halo = new GameObject("Halo").transform;
         halo.SetParent(b, false);
-        halo.localPosition = new Vector3(0, 1.82f, -0.05f);
-        Mesh0(torus, "Ring", halo, Vector3.zero, new Vector3(0.5f, 0.6f, 0.5f), new Vector3(-12, 0, 0), goldGlow);
+        halo.localPosition = new Vector3(0f, 1.74f, 0.02f);
+        PaperArt.Card(halo, PaperArt.Halo(), Vector3.zero, new Vector2(0.5f, 0.5f));
+        var armL = PaperArt.Joint(b, "ArmL", new Vector3(-0.16f, 1.1f, 0.02f), PaperArt.ProphetArm(false), new Vector2(0.5f, 54f / 62f));
+        PaperArt.TeamCard(b, PaperArt.ProphetBody(), Vector3.zero, new Vector2(0.5f, 0f));
+        HeadEyes(b, 92, new Vector2(46, 140), 22);
+        var armR = PaperArt.Joint(b, "ArmR", new Vector3(0.18f, 1.1f, -0.03f), PaperArt.ProphetArm(true), new Vector2(14f / 44f, 114f / 160f));
         var beamGo = new GameObject("Beam");
         beamGo.transform.SetParent(go.transform, false);
         var beam = beamGo.AddComponent<LineRenderer>();
@@ -1442,127 +1206,13 @@ public static class BuildGame
         beam.endColor = Palette.WithAlpha(Palette.SunWarm, 0.6f);
         beam.shadowCastingMode = ShadowCastingMode.Off;
         beam.enabled = false;
-        var p = FinishUnit<Prophet>(go, b, 0.05f, 1.25f, UnitKind.Prophet, "Prophet", 70f, 8f, 1f, 9f, 6f, 8f, 3f, 0.36f);
+        var p = FinishUnit<Prophet>(go, b, 0f, 1.25f, UnitKind.Prophet, "Prophet", 70f, 8f, 1f, 9f, 6f, 8f, 3f, 0.36f);
         p.prayerSeconds = 1.6f;
         p.armL = armL;
         p.armR = armR;
         p.halo = halo;
         p.beam = beam;
         return p;
-    }
-
-    // ==================================================================== hero, crystals
-    static Hero HeroRig(Transform parent)
-    {
-        var heroGo = new GameObject("Hero");
-        heroGo.transform.SetParent(parent, false);
-        heroGo.transform.position = new Vector3(-36.5f, 0f, 0f);
-        heroGo.transform.rotation = Quaternion.LookRotation(Vector3.right);
-        var hBody = new GameObject("Body").transform;
-        hBody.SetParent(heroGo.transform, false);
-        hBody.localPosition = new Vector3(0, 0.95f, 0);
-        Prim(PrimitiveType.Capsule, "Torso", hBody, Vector3.zero, new Vector3(0.7f, 0.5f, 0.55f), Vector3.zero, steel);
-        Prim(PrimitiveType.Cube, "Tabard", hBody, new Vector3(0, -0.02f, 0), new Vector3(0.6f, 0.66f, 0.5f), Vector3.zero, ally);
-        Prim(PrimitiveType.Cube, "Emblem", hBody, new Vector3(0, 0.05f, 0.26f), new Vector3(0.18f, 0.24f, 0.02f), Vector3.zero, gold);
-        Prim(PrimitiveType.Cube, "Belt", hBody, new Vector3(0, -0.3f, 0), new Vector3(0.66f, 0.1f, 0.54f), Vector3.zero, bark);
-        Prim(PrimitiveType.Sphere, "Head", hBody, new Vector3(0, 0.72f, 0.02f), Vector3.one * 0.44f, Vector3.zero, skin);
-        Prim(PrimitiveType.Sphere, "Beard", hBody, new Vector3(0, 0.6f, 0.14f), new Vector3(0.34f, 0.26f, 0.22f), Vector3.zero, hair);
-        Prim(PrimitiveType.Cylinder, "Crown", hBody, new Vector3(0, 0.94f, 0.02f), new Vector3(0.42f, 0.08f, 0.42f), Vector3.zero, gold);
-        for (int i = 0; i < 5; i++)
-        {
-            float a = i * 72f * Mathf.Deg2Rad;
-            Mesh0(pyramid, "CrownTip", hBody, new Vector3(Mathf.Cos(a) * 0.19f, 1.0f, 0.02f + Mathf.Sin(a) * 0.19f), new Vector3(0.12f, 0.16f, 0.12f), Vector3.zero, gold);
-        }
-        var crest = new GameObject("Crest").transform;
-        crest.SetParent(hBody, false);
-        crest.localPosition = new Vector3(0, 1.0f, -0.05f);
-        Prim(PrimitiveType.Sphere, "Gem", crest, new Vector3(0, 0.05f, 0.2f), Vector3.one * 0.09f, Vector3.zero, goldGlow);
-        foreach (var sx in new[] { -0.4f, 0.4f })
-            Prim(PrimitiveType.Sphere, "Shoulder", hBody, new Vector3(sx, 0.32f, 0), Vector3.one * 0.32f, Vector3.zero, steel);
-        var armL = new GameObject("ArmL").transform;
-        armL.SetParent(hBody, false);
-        armL.localPosition = new Vector3(-0.46f, 0.25f, 0);
-        Prim(PrimitiveType.Capsule, "Arm", armL, new Vector3(0, -0.25f, 0), new Vector3(0.17f, 0.24f, 0.17f), Vector3.zero, steel);
-        Prim(PrimitiveType.Cube, "Shield", armL, new Vector3(-0.1f, -0.3f, 0.12f), new Vector3(0.08f, 0.62f, 0.48f), new Vector3(0, -8, 0), ally);
-        Prim(PrimitiveType.Cube, "Boss", armL, new Vector3(-0.15f, -0.3f, 0.12f), new Vector3(0.05f, 0.2f, 0.2f), new Vector3(45, 0, 0), gold);
-        var armR = new GameObject("ArmR").transform;
-        armR.SetParent(hBody, false);
-        armR.localPosition = new Vector3(0.46f, 0.25f, 0);
-        Prim(PrimitiveType.Capsule, "Arm", armR, new Vector3(0, -0.25f, 0), new Vector3(0.17f, 0.24f, 0.17f), Vector3.zero, steel);
-        Prim(PrimitiveType.Cylinder, "Staff", armR, new Vector3(0.05f, -0.15f, 0.2f), new Vector3(0.07f, 0.65f, 0.07f), new Vector3(70, 0, 0), wood);
-        Prim(PrimitiveType.Sphere, "StaffOrb", armR, new Vector3(0.05f, 0.05f, 0.82f), Vector3.one * 0.2f, Vector3.zero, goldGlow);
-        var cape = new GameObject("Cape").transform;
-        cape.SetParent(hBody, false);
-        cape.localPosition = new Vector3(0, 0.42f, -0.24f);
-        Prim(PrimitiveType.Cube, "Cloth", cape, new Vector3(0, -0.42f, -0.02f), new Vector3(0.62f, 0.85f, 0.05f), Vector3.zero, ally);
-        Transform Leg(string n, float x)
-        {
-            var l = new GameObject(n).transform;
-            l.SetParent(heroGo.transform, false);
-            l.localPosition = new Vector3(x, 0.6f, 0);
-            Prim(PrimitiveType.Capsule, "Leg", l, new Vector3(0, -0.3f, 0), new Vector3(0.22f, 0.3f, 0.22f), Vector3.zero, shadow);
-            Prim(PrimitiveType.Sphere, "Boot", l, new Vector3(0, -0.55f, 0.06f), new Vector3(0.2f, 0.14f, 0.3f), Vector3.zero, bark);
-            return l;
-        }
-        var legL = Leg("LegL", -0.17f);
-        var legR = Leg("LegR", 0.17f);
-        heroGo.transform.localScale = Vector3.one * 1.35f;
-        Outline(heroGo, 0.035f);
-        SetLayer(heroGo, UnitLayer);
-        var agent = heroGo.AddComponent<NavMeshAgent>();
-        agent.radius = 0.45f;
-        agent.height = 2f;
-        agent.speed = 7f;
-        agent.acceleration = 40f;
-        agent.angularSpeed = 900f;
-        agent.stoppingDistance = 0.1f;
-        agent.avoidancePriority = 40;
-        heroGo.AddComponent<Rigidbody>().isKinematic = true;
-        var trig = heroGo.AddComponent<SphereCollider>();
-        trig.isTrigger = true;
-        trig.radius = 0.7f;
-        trig.center = new Vector3(0, 0.9f, 0);
-        var h = heroGo.AddComponent<Health>();
-        h.team = Team.Ally;
-        h.max = 180f;
-        h.radius = 0.5f;
-        h.punchTarget = hBody;
-        var hero = heroGo.AddComponent<Hero>();
-        hero.body = hBody;
-        hero.legL = legL;
-        hero.legR = legR;
-        hero.armL = armL;
-        hero.armR = armR;
-        hero.crest = crest;
-        hero.cape = cape;
-        return hero;
-    }
-
-    static void Crystals(Transform parent)
-    {
-        var root = new GameObject("GoldCrystals").transform;
-        root.SetParent(parent, false);
-        Vector2[] spots = { new(-20, 12), new(-14, -12), new(-6, 11.5f), new(2, -12), new(8, 12.5f), new(14, -11.5f), new(20, 12), new(-22, -12.5f) };
-        foreach (var p in spots)
-        {
-            var c = new GameObject("GoldCrystal");
-            c.transform.SetParent(root, false);
-            c.transform.position = new Vector3(p.x, 0f, p.y);
-            Prim(PrimitiveType.Sphere, "Ore", c.transform, new Vector3(0, 0.1f, 0), new Vector3(1.6f, 0.4f, 1.4f), Vector3.zero, stoneCool);
-            var vis = new GameObject("Visual").transform;
-            vis.SetParent(c.transform, false);
-            vis.localPosition = new Vector3(0, 0.7f, 0);
-            Prim(PrimitiveType.Cube, "Shard", vis, Vector3.zero, new Vector3(0.45f, 0.9f, 0.45f), new Vector3(0, 0, 12), goldGlow);
-            Prim(PrimitiveType.Cube, "Shard2", vis, new Vector3(0.3f, -0.2f, 0.1f), new Vector3(0.3f, 0.55f, 0.3f), new Vector3(0, 30, -25), goldGlow);
-            Prim(PrimitiveType.Cube, "Shard3", vis, new Vector3(-0.25f, -0.25f, -0.15f), new Vector3(0.25f, 0.45f, 0.25f), new Vector3(10, -20, 28), goldGlow);
-            Outline(c, 0.04f);
-            SetLayer(c, UnitLayer);
-            var trig = c.AddComponent<SphereCollider>();
-            trig.isTrigger = true;
-            trig.radius = 1.1f;
-            trig.center = new Vector3(0, 0.7f, 0);
-            c.AddComponent<GoldCrystal>().visual = vis;
-        }
     }
 
     // ==================================================================== effects
@@ -1600,16 +1250,10 @@ public static class BuildGame
         // lobbed: grenade, boulder, cow
         var lobGo = new GameObject("Lobbed");
         lobGo.transform.SetParent(templates, false);
-        var g = new GameObject("Grenade").transform;
-        g.SetParent(lobGo.transform, false);
-        Prim(PrimitiveType.Sphere, "Orb", g, Vector3.zero, Vector3.one * 0.4f, Vector3.zero, goldGlow);
-        Prim(PrimitiveType.Cube, "CrossV", g, new Vector3(0, 0.3f, 0), new Vector3(0.07f, 0.26f, 0.07f), Vector3.zero, gold);
-        Prim(PrimitiveType.Cube, "CrossH", g, new Vector3(0, 0.33f, 0), new Vector3(0.2f, 0.07f, 0.07f), Vector3.zero, gold);
-        var bo = Prim(PrimitiveType.Sphere, "Boulder", lobGo.transform, Vector3.zero, new Vector3(0.6f, 0.52f, 0.56f), Vector3.zero, stoneCool);
-        var cowRoot = new GameObject("CowRoot").transform;
-        cowRoot.SetParent(lobGo.transform, false);
-        Cow(cowRoot, new Vector3(0, -0.6f, 0), 0.65f, Vector3.zero);
-        Outline(lobGo, 0.03f);
+        var lobPaper = PaperArt.Plane(lobGo.transform);
+        var g = PaperArt.Card(lobPaper, PaperArt.Grenade(), Vector3.zero, new Vector2(0.5f, 0.4f), 1.4f).transform;
+        var bo = PaperArt.Card(lobPaper, PaperArt.Boulder(), Vector3.zero, new Vector2(0.5f, 0.5f), 1.8f).gameObject;
+        var cowRoot = PaperArt.Card(lobPaper, PaperArt.Cow(), Vector3.zero, new Vector2(0.5f, 0.5f), 1.1f).transform;
         SetLayer(lobGo, UnitLayer);
         var lob = lobGo.AddComponent<Lobbed>();
         lob.grenadeVisual = g.gameObject;
@@ -1846,4 +1490,548 @@ public static class BuildGame
         int i = path.LastIndexOf('/');
         AssetDatabase.CreateFolder(path.Substring(0, i), path.Substring(i + 1));
     }
+
+    // ==================================================================== icons & HUD art
+    // Unit and building icons are rendered from the templates themselves; the
+    // command and resource icons and the HUD frames are painted here with
+    // signed-distance shapes (dark outline + fill, like the toon hulls in the world).
+    const int IconLayer = 31;
+    const string IconDir = "Assets/Art/Icons", UiDir = "Assets/Art/UI";
+    const int IconSize = 256, IconSuper = 2;
+
+    static Sprite RenderIcon(GameObject source, string name, Color bg, bool unit)
+    {
+        var sunLight = RenderSettings.sun;
+        Quaternion sunRot = sunLight ? sunLight.transform.rotation : Quaternion.identity;
+        var inst = Object.Instantiate(source);
+        inst.name = "IconSubject";
+        inst.transform.SetPositionAndRotation(new Vector3(0f, -400f, 0f), Quaternion.identity);
+        foreach (var t in inst.GetComponentsInChildren<Transform>(true))
+            if (t.name == "Paper") t.rotation = PaperFacing.Facing;
+        foreach (var t in inst.GetComponentsInChildren<Transform>(true))
+            if (t.name == "Yard" || t.name == "TeamRing") t.gameObject.SetActive(false);
+        inst.SetActive(true);
+        foreach (var ps in inst.GetComponentsInChildren<ParticleSystem>(true)) ps.gameObject.SetActive(false);
+        SetLayer(inst, IconLayer);
+        var bounds = new Bounds();
+        bool any = false;
+        foreach (var r in inst.GetComponentsInChildren<Renderer>())
+        {
+            if (r is ParticleSystemRenderer || r is LineRenderer || !r.enabled) continue;
+            if (any) bounds.Encapsulate(r.bounds); else { bounds = r.bounds; any = true; }
+        }
+
+        var camGo = new GameObject("IconCam");
+        var cam = camGo.AddComponent<Camera>();
+        cam.enabled = false;
+        cam.orthographic = true;
+        cam.cullingMask = 1 << IconLayer;
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.nearClipPlane = 0.1f;
+        cam.farClipPlane = 300f;
+        var data = camGo.AddComponent<UniversalAdditionalCameraData>();
+        data.renderPostProcessing = false;
+        var ct = camGo.transform;
+        ct.rotation = PaperFacing.Facing;
+        ct.position = bounds.center - ct.forward * 100f;
+        // fit the bounds' corners in view, centred
+        Vector2 lo = new Vector2(float.MaxValue, float.MaxValue), hi = -lo;
+        for (int i = 0; i < 8; i++)
+        {
+            var c = bounds.center + Vector3.Scale(bounds.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+            var l = ct.InverseTransformPoint(c);
+            lo = Vector2.Min(lo, l); hi = Vector2.Max(hi, l);
+        }
+        Vector2 mid = (lo + hi) * 0.5f, ext = (hi - lo) * 0.5f;
+        ct.position += ct.right * mid.x + ct.up * mid.y;
+        if (unit)
+        {
+            // a portrait: head and chest
+            ct.position += ct.up * ext.y * 0.28f;
+            cam.orthographicSize = Mathf.Max(ext.x, ext.y) * 0.78f;
+        }
+        else cam.orthographicSize = Mathf.Max(ext.x, ext.y) * 1.06f;
+        // key light from the camera's upper left
+        if (sunLight) sunLight.transform.rotation = Quaternion.Euler(40f, 25f, 0f);
+
+        int big = IconSize * IconSuper;
+        var desc = new RenderTextureDescriptor(big, big, RenderTextureFormat.ARGB32, 24) { sRGB = true, msaaSamples = 1 };
+        var rt = new RenderTexture(desc);
+        bool fog = RenderSettings.fog;
+        RenderSettings.fog = false; // the icon camera stands far back
+        var onBlack = Grab(cam, rt, Color.black);
+        var onWhite = Grab(cam, rt, Color.white);
+        RenderSettings.fog = fog;
+        if (sunLight) sunLight.transform.rotation = sunRot;
+        rt.Release();
+        Object.DestroyImmediate(rt);
+        Object.DestroyImmediate(camGo);
+        Object.DestroyImmediate(inst);
+
+        // alpha from the difference of the two renders, then downsample
+        var subject = new Color[IconSize * IconSize];
+        for (int y = 0; y < IconSize; y++)
+            for (int x = 0; x < IconSize; x++)
+            {
+                Color acc = Color.clear;
+                for (int sy = 0; sy < IconSuper; sy++)
+                    for (int sx = 0; sx < IconSuper; sx++)
+                    {
+                        int i = (y * IconSuper + sy) * big + x * IconSuper + sx;
+                        Color b = onBlack[i].linear, w = onWhite[i].linear; // the read-back is gamma-encoded twice
+                        float a = Mathf.Clamp01(1f - ((w.r - b.r) + (w.g - b.g) + (w.b - b.b)) / 3f);
+                        acc += new Color(b.r, b.g, b.b, a); // premultiplied
+                    }
+                subject[y * IconSize + x] = acc / (IconSuper * IconSuper);
+            }
+        var px = IconBackground(bg);
+        for (int i = 0; i < px.Length; i++)
+        {
+            Color f = subject[i];
+            // a touch more saturation and contrast than the raw, untonemapped render
+            Color c = f.a > 0.001f ? new Color(f.r / f.a, f.g / f.a, f.b / f.a) : Color.black;
+            float l = c.r * 0.3f + c.g * 0.59f + c.b * 0.11f;
+            c = Color.Lerp(new Color(l, l, l), c, 1.2f) * 1.08f;
+            px[i] = Color.Lerp(px[i], new Color(c.r, c.g, c.b, 1f), f.a);
+        }
+        IconBevel(px);
+        return SaveSprite(px, IconSize, IconSize, $"{IconDir}/{name}.png", Vector4.zero);
+    }
+
+    static Color[] Grab(Camera cam, RenderTexture rt, Color clear)
+    {
+        cam.backgroundColor = clear;
+        cam.targetTexture = rt;
+        var req = new RenderPipeline.StandardRequest { destination = rt };
+        if (RenderPipeline.SupportsRenderRequest(cam, req)) RenderPipeline.SubmitRenderRequest(cam, req);
+        else cam.Render();
+        var prev = RenderTexture.active;
+        RenderTexture.active = rt;
+        var tex = new Texture2D(rt.width, rt.height, TextureFormat.RGBA32, false, false);
+        tex.ReadPixels(new Rect(0, 0, rt.width, rt.height), 0, 0);
+        tex.Apply();
+        RenderTexture.active = prev;
+        cam.targetTexture = null;
+        var px = tex.GetPixels();
+        Object.DestroyImmediate(tex);
+        return px;
+    }
+
+    // radial glow behind the subject: lighter in the middle, dark at the rim
+    static Color[] IconBackground(Color tint)
+    {
+        var px = new Color[IconSize * IconSize];
+        // tinted paper, darker towards the rim
+        Color inner = Color.Lerp(PaperArt.PaperColor, tint, 0.38f), outer = Color.Lerp(Color.Lerp(PaperArt.PaperColor, tint, 0.55f), PaperArt.Ink, 0.45f);
+        for (int y = 0; y < IconSize; y++)
+            for (int x = 0; x < IconSize; x++)
+            {
+                float dx = (x + 0.5f) / IconSize - 0.5f, dy = (y + 0.5f) / IconSize - 0.58f;
+                float k = Mathf.Clamp01(Mathf.Sqrt(dx * dx + dy * dy) / 0.72f);
+                var c = Color.Lerp(inner, outer, k * k * (3f - 2f * k));
+                c.a = 1f;
+                px[y * IconSize + x] = c;
+            }
+        return px;
+    }
+
+    // light upper-left edge, dark lower-right edge
+    static void IconBevel(Color[] px)
+    {
+        int n = IconSize, w = 7;
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                int e = Mathf.Min(Mathf.Min(x, y), Mathf.Min(n - 1 - x, n - 1 - y));
+                if (e >= w) continue;
+                float k = 1f - e / (float)w;
+                // an ink frame, as if the picture were cut from an engraving
+                var c = px[y * n + x];
+                px[y * n + x] = e < 3 ? Color.Lerp(c, PaperArt.Ink, 0.9f) : Color.Lerp(c, PaperArt.Ink, 0.25f * k);
+            }
+    }
+
+    static Sprite SaveSprite(Color[] px, int w, int h, string path, Vector4 border)
+    {
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        tex.SetPixels(px);
+        tex.Apply();
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+        var imp = (TextureImporter)AssetImporter.GetAtPath(path);
+        imp.textureType = TextureImporterType.Sprite;
+        imp.spriteImportMode = SpriteImportMode.Single;
+        imp.mipmapEnabled = false;
+        imp.alphaIsTransparency = true;
+        imp.textureCompression = TextureImporterCompression.Uncompressed;
+        imp.wrapMode = TextureWrapMode.Clamp;
+        imp.filterMode = FilterMode.Bilinear;
+        imp.sRGBTexture = true;
+        imp.spriteBorder = border;
+        imp.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+    }
+
+    // ---- 2D painter: shapes are signed distance functions in 0..1 (y up)
+    static float Circle(Vector2 p, Vector2 c, float r) => (p - c).magnitude - r;
+
+    static float Capsule(Vector2 p, Vector2 a, Vector2 b, float r)
+    {
+        Vector2 pa = p - a, ba = b - a;
+        float h = Mathf.Clamp01(Vector2.Dot(pa, ba) / ba.sqrMagnitude);
+        return (pa - ba * h).magnitude - r;
+    }
+
+    static float RoundBox(Vector2 p, Vector2 c, Vector2 half, float r)
+    {
+        Vector2 q = new Vector2(Mathf.Abs(p.x - c.x), Mathf.Abs(p.y - c.y)) - half + new Vector2(r, r);
+        return Vector2.Max(q, Vector2.zero).magnitude + Mathf.Min(Mathf.Max(q.x, q.y), 0f) - r;
+    }
+
+    // signed distance to a polygon (Inigo Quilez)
+    static float Poly(Vector2 p, Vector2[] v)
+    {
+        float d = Vector2.Dot(p - v[0], p - v[0]);
+        float s = 1f;
+        for (int i = 0, j = v.Length - 1; i < v.Length; j = i, i++)
+        {
+            Vector2 e = v[j] - v[i], w = p - v[i];
+            Vector2 b = w - e * Mathf.Clamp01(Vector2.Dot(w, e) / Vector2.Dot(e, e));
+            d = Mathf.Min(d, Vector2.Dot(b, b));
+            bool c1 = p.y >= v[i].y, c2 = p.y < v[j].y, c3 = e.x * w.y > e.y * w.x;
+            if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
+        }
+        return s * Mathf.Sqrt(d);
+    }
+
+    static Vector2[] Curve(Vector2 a, Vector2 ctrl, Vector2 b, int steps)
+    {
+        var pts = new Vector2[steps + 1];
+        for (int i = 0; i <= steps; i++)
+        {
+            float t = i / (float)steps;
+            pts[i] = (1 - t) * (1 - t) * a + 2 * (1 - t) * t * ctrl + t * t * b;
+        }
+        return pts;
+    }
+
+    // An engraved picture, cut out with a white edge and laid on tinted paper.
+    static Sprite PaperIcon(string name, Color bg, System.Action<PaperArt.Sheet> paint)
+    {
+        var sheet = new PaperArt.Sheet(100, 100, IconSize / 100f);
+        paint(sheet);
+        var cut = sheet.Finish(5);
+        var px = IconBackground(bg);
+        for (int i = 0; i < px.Length && i < cut.Length; i++)
+        {
+            Color c = cut[i];
+            if (c.a > 0f) px[i] = new Color(c.r, c.g, c.b, 1f);
+        }
+        IconBevel(px);
+        return SaveSprite(px, IconSize, IconSize, $"{IconDir}/{name}.png", Vector4.zero);
+    }
+
+    // The Holy Eel for the title screen: a long, wavy cut-out with a halo.
+    static Sprite TitleEel()
+    {
+        const float x0 = 120f, x1 = 820f;
+        Color back = PaperArt.Hex("#6F7F3E"), belly = PaperArt.Hex("#E2CF8A"), fin = PaperArt.Hex("#B99A4C"), gold = PaperArt.Hex("#E8B847");
+        float SpineY(float x) => 160f + 55f * Mathf.Sin((x - x0) / (x1 - x0) * Mathf.PI * 2.2f + 0.4f);
+        float Radius(float t) => t < 0.25f ? Mathf.Lerp(5f, 40f, t / 0.25f) : Mathf.Lerp(40f, 46f, (t - 0.25f) / 0.75f);
+        var spine = new List<Vector2>();
+        for (int i = 0; i <= 40; i++) { float x = Mathf.Lerp(x0, x1, i / 40f); spine.Add(new Vector2(x, SpineY(x))); }
+        float Body(Vector2 p, float grow)
+        {
+            float d = 1e9f;
+            for (int i = 0; i < spine.Count - 1; i++)
+                d = Mathf.Min(d, PaperArt.Cap(p, spine[i], spine[i + 1], Radius(i / 40f) + grow));
+            return d;
+        }
+        var head = new Vector2(x1 + 38f, SpineY(x1) + 4f);
+        float Head(Vector2 p) => PaperArt.Ell(p, head, new Vector2(70f, 48f));
+        float Eel(Vector2 p) => Mathf.Min(Body(p, 0f), Head(p));
+        float Below(Vector2 p) => SpineY(Mathf.Min(p.x, x1)) - 6f - p.y;
+
+        var s = new PaperArt.Sheet(1000, 340, 1f);
+        // dorsal fin with rays, tail fin
+        s.Fill(p => Mathf.Max(Body(p, 16f), Mathf.Max(Below(p) + 26f, p.x > x1 - 40f || p.x < x0 + 60f ? 1f : -1f)), fin, p => 0.25f, 0f, 4.5f, 2.6f, 4f);
+        s.InkWhere(p => Body(p, 16f), p => Mathf.Abs(Mathf.Repeat(p.x, 14f) - 7f) < 0.8f && Body(p, 0f) > 0f ? 0.7f : 0f);
+        var tail = spine[0];
+        s.Fill(p => PaperArt.Poly(p, new[] { tail + new Vector2(14, 0), tail + new Vector2(-70, 46), tail + new Vector2(-52, 0), tail + new Vector2(-70, -46) }), fin, p => 0.3f, 20f, 4.5f, 2.6f, 4f);
+        // the body: olive back, pale belly, a row of spots
+        s.Fill(Eel, back, p => Below(p) < 0 ? 0.25f + Mathf.Clamp01((p.y - SpineY(Mathf.Min(p.x, x1))) / 45f) * 0.45f : 0.1f, 35f, 4.5f, 3f, 9f);
+        s.Fill(p => Mathf.Max(Eel(p), -Below(p) + 16f), belly, p => 0.12f + Mathf.Clamp01((SpineY(Mathf.Min(p.x, x1)) - p.y) / 50f) * 0.35f, 70f, 4.5f, 0f, 6f);
+        s.InkWhere(Eel, p => -Below(p) > -17.5f && -Below(p) < -14.5f ? 0.9f : 0f);
+        for (int i = 6; i < 38; i += 3)
+        {
+            var c = spine[i] + new Vector2(0, Radius(i / 40f) * 0.45f);
+            s.Ink(p => PaperArt.Ell(p, c, new Vector2(4.5f, 3.2f)));
+        }
+        // gills, a grumpy mouth, a big googly eye
+        foreach (var k in new[] { 0f, 9f, 18f })
+            s.InkWhere(Head, p => Mathf.Abs(PaperArt.Circ(p, head + new Vector2(-62f - k, -4f), 40f)) < 1.3f && p.x < head.x - 20f ? 0.9f : 0f);
+        s.Ink(p => PaperArt.Cap(p, head + new Vector2(24, -24), head + new Vector2(70, -14), 2.4f));
+        s.Ink(p => PaperArt.Cap(p, head + new Vector2(24, -24), head + new Vector2(18, -18), 2.2f));
+        var eye = head + new Vector2(18f, 14f);
+        s.Fill(p => PaperArt.Circ(p, eye, 21f), PaperArt.PaperColor, p => 0f, 0f, 4.5f, 3f, 0f);
+        s.Ink(p => PaperArt.Circ(p, eye + new Vector2(7f, -5f), 10f));
+        s.Fill(p => PaperArt.Circ(p, eye + new Vector2(10f, -2f), 3f), Color.white, p => 0f, 0f, 4.5f, 0f, 0f);
+        // the halo: it is a Holy Eel after all
+        var halo = head + new Vector2(-4f, 86f);
+        s.Fill(p => Mathf.Abs(PaperArt.Ell(p, halo, new Vector2(58f, 15f))) - 6.5f, gold, p => 0.15f, 0f, 4.5f, 2.4f, 2f);
+        foreach (var a in new[] { -1f, -0.5f, 0f, 0.5f, 1f })
+        {
+            var dir = new Vector2(Mathf.Sin(a * 0.9f), Mathf.Cos(a * 0.9f));
+            s.Ink(p => PaperArt.Cap(p, halo + dir * 30f + new Vector2(0, 8), halo + dir * 46f + new Vector2(0, 8), 1.6f));
+        }
+        var cut = s.Finish(9);
+        var px = new Color[cut.Length];
+        for (int i = 0; i < cut.Length; i++) px[i] = cut[i];
+        return SaveSprite(px, s.w, s.h, $"{UiDir}/Titel_Aal.png", Vector4.zero);
+    }
+
+    static void CommandIcons(HudArt art)
+    {
+        art.eel = TitleEel();
+        Color steel = PaperArt.Hex("#C3C8CC"), brass = PaperArt.Hex("#C9A24B"), wood = PaperArt.Hex("#9A6A40"),
+              gold = PaperArt.Hex("#E3B348"), red = PaperArt.Hex("#B8473B"), blue = PaperArt.TeamBlue, paper = PaperArt.PaperColor;
+
+        void Sword(PaperArt.Sheet s, Vector2 tip, Vector2 pommel)
+        {
+            Vector2 dir = (tip - pommel).normalized, perp = new Vector2(-dir.y, dir.x);
+            Vector2 guard = pommel + dir * 18f;
+            s.Fill(p => PaperArt.Poly(p, new[] { guard + perp * 5.5f, tip - dir * 11f + perp * 5.5f, tip, tip - dir * 11f - perp * 5.5f, guard - perp * 5.5f }), steel, p => Vector2.Dot(p - guard, perp) < 0 ? 0.55f : 0.1f, 20f, 7f, 5f, 0f);
+            s.Fill(p => PaperArt.Cap(p, pommel, guard, 3.6f), wood, p => 0.5f, 60f, 6f, 4.5f, 0f);
+            s.Fill(p => PaperArt.Cap(p, guard + perp * 13f, guard - perp * 13f, 3.6f), brass, p => 0.35f, 0f, 6f, 4.5f, 0f);
+            s.Fill(p => PaperArt.Circ(p, pommel, 5.2f), brass, p => 0.35f, 0f, 6f, 4.5f, 0f);
+        }
+        art.attack = PaperIcon("Cmd_Attack", red, s =>
+        {
+            Sword(s, new Vector2(84, 84), new Vector2(18, 18));
+            Sword(s, new Vector2(16, 84), new Vector2(82, 18));
+        });
+
+        art.stop = PaperIcon("Cmd_Stop", PaperArt.Hex("#8C939A"), s =>
+        {
+            var top = new List<Vector2> { new Vector2(20, 86), new Vector2(80, 86) };
+            top.AddRange(Curve(new Vector2(80, 86), new Vector2(82, 30), new Vector2(50, 10), 10).Skip(1));
+            top.AddRange(Curve(new Vector2(50, 10), new Vector2(18, 30), new Vector2(20, 86), 10).Skip(1).Take(9));
+            var shield = top.ToArray();
+            s.Fill(p => PaperArt.Poly(p, shield), blue, p => 0.2f + Mathf.Clamp01((p.x - 50f) / 40f) * 0.5f, 90f, 6.5f, 5f, 10f);
+            s.Fill(p => Mathf.Max(Mathf.Min(PaperArt.Box(p, new Vector2(50, 50), new Vector2(6, 44)), PaperArt.Box(p, new Vector2(50, 60), new Vector2(44, 6))), PaperArt.Poly(p, shield) + 6f), paper, p => 0.05f, 0f, 6f, 3.5f, 0f);
+        });
+
+        art.work = PaperIcon("Cmd_Work", wood, s =>
+        {
+            s.Fill(p => PaperArt.Cap(p, new Vector2(20, 13), new Vector2(66, 80), 4.5f), wood, p => 0.45f, 60f, 6f, 4.5f, 0f);
+            var head = Curve(new Vector2(38, 93), new Vector2(68, 86), new Vector2(90, 56), 12);
+            s.Fill(p =>
+            {
+                float d = 99f;
+                for (int i = 0; i < head.Length - 1; i++)
+                {
+                    float t = i / (float)(head.Length - 1);
+                    d = Mathf.Min(d, PaperArt.Cap(p, head[i], head[i + 1], Mathf.Lerp(2.5f, 6f, 1f - Mathf.Abs(t - 0.5f) * 2f)));
+                }
+                return d;
+            }, steel, p => 0.35f, 20f, 6f, 4.5f, 0f);
+            foreach (var (c, r) in new[] { (new Vector2(74, 24), 12f), (new Vector2(56, 16), 8f) })
+                s.Fill(p => PaperArt.Poly(p, new[] { c + new Vector2(-r, -r * 0.6f), c + new Vector2(-r * 0.4f, r), c + new Vector2(r * 0.7f, r * 0.7f), c + new Vector2(r, -r * 0.5f) }), gold, p => (p.x - c.x) / r * 0.4f + 0.2f, 30f, 5f, 4.5f, 0f);
+        });
+
+        art.cancel = PaperIcon("Cmd_Cancel", PaperArt.Hex("#6E6A62"), s =>
+            s.Fill(p => Mathf.Min(PaperArt.Cap(p, new Vector2(24, 24), new Vector2(76, 76), 8f), PaperArt.Cap(p, new Vector2(24, 76), new Vector2(76, 24), 8f)), red, p => 0.35f, 0f, 6f, 5f, 0f));
+
+        // resources: a coin, two logs, a little Knecht
+        art.gold = PaperIcon("Res_Gold", PaperArt.Hex("#B88A3A"), s =>
+        {
+            var c = new Vector2(50, 50);
+            s.Fill(p => PaperArt.Circ(p, c, 38f), gold, p => 0.1f + Mathf.Clamp01((p.x - p.y) / 80f + 0.2f) * 0.5f, 40f, 6.5f, 5f, 10f);
+            s.Ink(p => Mathf.Abs(PaperArt.Circ(p, c, 29f)) - 1.6f);
+            s.Ink(p => Mathf.Min(PaperArt.Cap(p, new Vector2(50, 35), new Vector2(50, 66), 3.2f), PaperArt.Cap(p, new Vector2(40, 56), new Vector2(60, 56), 3f)));
+        });
+        art.wood = PaperIcon("Res_Wood", PaperArt.Hex("#7D8A4E"), s =>
+        {
+            foreach (var (a, b, r) in new[] { (new Vector2(14, 34), new Vector2(66, 34), 15f), (new Vector2(30, 64), new Vector2(80, 64), 14f) })
+            {
+                s.Fill(p => PaperArt.Cap(p, a, b, r), wood, p => 0.25f + Mathf.Clamp01((a.y - p.y) / r) * 0.5f, 0f, 5f, 5f, 0f);
+                s.Fill(p => PaperArt.Circ(p, b, r * 0.92f), PaperArt.Hex("#D9B97C"), p => 0.1f, 45f, 7f, 4f, 0f);
+                s.Ink(p => Mathf.Abs(PaperArt.Circ(p, b, r * 0.5f)) - 0.9f);
+                s.Ink(p => Mathf.Abs(PaperArt.Circ(p, b, r * 0.22f)) - 0.8f);
+            }
+        });
+        art.food = PaperIcon("Res_Food", blue, s =>
+        {
+            s.Fill(p => PaperArt.Ell(p, new Vector2(50, 10), new Vector2(30, 22)), PaperArt.Hex("#E6BE9B"), p => 0.2f + Mathf.Clamp01((p.x - 40f) / 40f) * 0.4f, 70f, 6f, 5f, 0f);
+            PaperArt.Head(s, new Vector2(50, 54), 26f);
+            foreach (var (x, a) in new[] { (32f, -0.6f), (42f, -0.25f), (50f, 0f), (58f, 0.25f), (68f, 0.6f) })
+            {
+                var root = new Vector2(x, 72 + (1 - Mathf.Abs(a)) * 4);
+                var tip = root + new Vector2(a * 10, 12 - Mathf.Abs(a) * 4);
+                s.Fill(p => PaperArt.Cap(p, root, tip, 4.5f), PaperArt.Hex("#6B4A2E"), p => 0.55f, 70f, 5f, 3.5f, 0f);
+            }
+        });
+    }
+
+    // ---- 9-slice HUD frames, painted at 1x in pixels
+    static Sprite Frame(string name, int w, int h, int border, System.Func<float, Vector2, Color> shade)
+    {
+        var px = new Color[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                px[y * w + x] = shade(0f, new Vector2(x + 0.5f, y + 0.5f)); // d is filled in by the caller's closure
+        return SaveSprite(px, w, h, $"{UiDir}/{name}.png", new Vector4(border, border, border, border));
+    }
+
+    static float RoundRectPx(Vector2 p, int w, int h, float r) => RoundBox(p, new Vector2(w * 0.5f, h * 0.5f), new Vector2(w * 0.5f, h * 0.5f), r);
+
+    static Color Over(Color under, Color c, float a)
+    {
+        a = Mathf.Clamp01(a) * c.a;
+        float outA = a + under.a * (1f - a);
+        if (outA <= 0f) return Color.clear;
+        var rgb = (new Color(c.r, c.g, c.b) * a + new Color(under.r, under.g, under.b) * under.a * (1f - a)) / outA;
+        return new Color(rgb.r, rgb.g, rgb.b, outA);
+    }
+
+    static float Cov(float d) => Mathf.Clamp01(0.5f - d); // coverage of a 1 px pixel
+
+    // ---- the HUD as printed paper: cream sheets with a ragged cut edge and an
+    // engraved double rule, recessed slots with hatched shadow, red wax seals
+    static Color Grain(Color c, Vector2 p, float amount = 0.05f) =>
+        c * (1f - amount + amount * PaperArt.Noise(p * 0.45f)) * (1f - 0.03f * PaperArt.Noise(p * 0.07f + new Vector2(9, 4)));
+    static float Hatch(Vector2 p, float spacing, float width, float angle = 45f)
+    {
+        var dir = new Vector2(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad));
+        float t = Vector2.Dot(p, dir) / spacing;
+        float dist = Mathf.Abs(t - Mathf.Round(t)) * spacing;
+        return Mathf.Clamp01(width * 0.5f - dist + 0.5f);
+    }
+    static float Rag(Vector2 p, float amount) => (PaperArt.Noise(p * 0.3f) - 0.5f) * amount + (PaperArt.Noise(p * 0.9f + new Vector2(3, 7)) - 0.5f) * amount * 0.35f;
+
+    static Sprite PaperFrame(string name, int w, int h, int border, float radius, float rag, float rule, bool ornaments, Color paper)
+    {
+        Color ink = PaperArt.Ink, age = PaperArt.Hex("#CDB98F"), cut = PaperArt.Hex("#A8987A");
+        return Frame(name, w, h, border, (_, p) =>
+        {
+            float d = RoundRectPx(p, w, h, radius) + 1.5f + Rag(p, rag);
+            if (d > 0.5f) return Color.clear;
+            var c = Grain(paper, p);
+            c = Color.Lerp(c, age, Mathf.Clamp01(1f + (d + 1f) / 9f) * 0.55f);     // aged rim
+            c = Color.Lerp(c, cut, Mathf.Clamp01(1.4f - Mathf.Abs(d + 0.6f)) * 0.8f); // the cut edge
+            float d0 = RoundRectPx(p, w, h, radius);
+            c = Color.Lerp(c, ink, Cov(Mathf.Abs(d0 + rule) - 1.1f) * 0.92f);      // the engraved rule
+            c = Color.Lerp(c, ink, Cov(Mathf.Abs(d0 + rule + 3.5f) - 0.45f) * 0.7f); // and its hairline
+            if (ornaments)
+                foreach (var k in new[] { new Vector2(rule + 1.5f, rule + 1.5f), new Vector2(w - rule - 1.5f, rule + 1.5f), new Vector2(rule + 1.5f, h - rule - 1.5f), new Vector2(w - rule - 1.5f, h - rule - 1.5f) })
+                {
+                    var q = p - k;
+                    float diamond = (Mathf.Abs(q.x) + Mathf.Abs(q.y)) / 1.41f - 3.6f;
+                    c = Color.Lerp(c, paper, Cov(diamond - 1.6f));
+                    c = Color.Lerp(c, ink, Cov(diamond));
+                }
+            return Over(Color.clear, new Color(c.r, c.g, c.b, 1f), Cov(d));
+        });
+    }
+
+    static void UiFrames(HudArt art)
+    {
+        Color ink = PaperArt.Ink, paper = PaperArt.PaperColor, red = PaperArt.Hex("#8F2A1A");
+
+        art.panel = PaperFrame("Panel", 96, 96, 30, 5f, 3f, 8f, true, paper);
+        art.banner = PaperFrame("Banner", 200, 200, 80, 4f, 9f, 16f, true, paper);
+
+        // Slot: a darker, recessed square with an ink rim and hatched shadow top-left
+        art.slot = Frame("Slot", 64, 64, 16, (_, p) =>
+        {
+            float d = RoundRectPx(p, 64, 64, 4f) + Rag(p, 1.2f);
+            var c = Grain(PaperArt.Hex("#E3D4B2"), p, 0.07f);
+            float fromTop = 64 - p.y, fromLeft = p.x;
+            float sh = Mathf.Clamp01(1f - Mathf.Min(fromTop, fromLeft) / 11f);
+            c = Color.Lerp(c, ink, Hatch(p, 3.2f, 1.1f) * sh * 0.6f);
+            c = Color.Lerp(c, ink, Cov(-(d + 2.2f)) * 0.95f);
+            return Over(Color.clear, new Color(c.r, c.g, c.b, 1f), Cov(d));
+        });
+
+        // a red-pencil double ring for the active / hovered slot
+        art.highlight = Frame("Highlight", 64, 64, 16, (_, p) =>
+        {
+            float d = RoundRectPx(p, 64, 64, 4f) + Rag(p, 1.5f);
+            float a = Mathf.Max(Cov(Mathf.Abs(d + 3f) - 1.8f), 0.7f * Cov(Mathf.Abs(d + 7f) - 0.7f));
+            return Over(Color.clear, red, a);
+        });
+
+        // bar: ink rim, pale hatched paper inside; the fill is white with hatching (tinted by the Image)
+        art.bar = Frame("BarTrack", 40, 22, 9, (_, p) =>
+        {
+            float d = RoundRectPx(p, 40, 22, 3f);
+            var c = Grain(PaperArt.Hex("#E9DDC2"), p);
+            c = Color.Lerp(c, ink, Hatch(p, 3f, 0.8f, -45f) * 0.22f);
+            c = Color.Lerp(c, ink, Cov(-(d + 1.8f)));
+            return Over(Color.clear, new Color(c.r, c.g, c.b, 1f), Cov(d));
+        });
+        art.barFill = Frame("BarFill", 32, 18, 7, (_, p) =>
+        {
+            float d = RoundRectPx(p, 32, 18, 2f);
+            float v = p.y / 18f;
+            var c = Color.white * Mathf.Lerp(0.82f, 1f, v);
+            c = Color.Lerp(c, new Color(0.45f, 0.4f, 0.35f), Hatch(p, 3.2f, 0.9f) * 0.35f);
+            c.a = 1f;
+            return Over(Color.clear, c, Cov(d));
+        });
+
+        // button: a paper label (white, tinted by the Image), engraved rule, hatched lower edge
+        art.button = Frame("Button", 96, 64, 24, (_, p) =>
+        {
+            float d = RoundRectPx(p, 96, 64, 5f) + 1f + Rag(p, 2f);
+            var c = Grain(Color.white, p, 0.06f);
+            c = Color.Lerp(c, ink, Hatch(p, 3.4f, 1f) * Mathf.Clamp01(1f - p.y / 20f) * 0.45f);
+            float d0 = RoundRectPx(p, 96, 64, 5f);
+            c = Color.Lerp(c, ink, Cov(Mathf.Abs(d0 + 6f) - 1.1f) * 0.9f);
+            c = Color.Lerp(c, ink, Cov(-(d + 1.4f)) * 0.85f);
+            c.a = 1f;
+            return Over(Color.clear, c, Cov(d));
+        });
+
+        // badge for the hotkey letter: a little red wax seal
+        art.badge = Frame("Badge", 32, 32, 0, (_, p) =>
+        {
+            var q = p - new Vector2(16, 16);
+            float ang = Mathf.Atan2(q.y, q.x);
+            float d = q.magnitude - 14.2f - Mathf.Sin(ang * 7f) * 0.6f - Mathf.Sin(ang * 3f + 1f) * 0.5f;
+            var c = Color.Lerp(red, PaperArt.Hex("#C24A33"), Mathf.Clamp01((q.y + 10f) / 26f) * 0.6f);
+            c = Color.Lerp(c, PaperArt.Hex("#5E1A10"), Cov(Mathf.Abs(q.magnitude - 11f) - 0.6f) * 0.6f);
+            c.a = 1f;
+            return Over(Color.clear, c, Cov(d));
+        });
+
+        // speech bubble: paper slip, ink outline, a tail in the lower left corner
+        art.bubble = Frame("Bubble", 96, 64, 26, (_, p) =>
+        {
+            float body = RoundBox(p, new Vector2(48, 38), new Vector2(46, 24), 12f);
+            float tail = Poly(p, new[] { new Vector2(13, 18), new Vector2(5, 1.5f), new Vector2(27, 18) });
+            float d = Mathf.Min(body, tail) + Rag(p, 1.2f);
+            var c = Grain(PaperArt.Hex("#FBF6EA"), p, 0.04f);
+            c = Color.Lerp(c, ink, Cov(-(d + 2f)));
+            c.a = 1f;
+            return Over(Color.clear, c, Cov(d));
+        });
+    }
+
+    static void MakeHudArt(HudArt art, Castle castle, GoldDeposit deposit, UnitDef worker, UnitDef[] units, BuildingDef[] defs)
+    {
+        EnsureFolder(IconDir);
+        EnsureFolder(UiDir);
+        UiFrames(art);
+        CommandIcons(art);
+        worker.icon = RenderIcon(worker.template.gameObject, "Unit_Knecht", Palette.Hay, true);
+        for (int i = 0; i < units.Length; i++)
+            units[i].icon = RenderIcon(units[i].template.gameObject, "Unit_" + units[i].template.name, Color.Lerp(units[i].iconColor, Palette.Ally, 0.35f), true);
+        foreach (var d in defs)
+            d.icon = RenderIcon(d.template.gameObject, "Building_" + d.template.name, Color.Lerp(d.iconColor, Palette.Meadow, 0.4f), false);
+        art.castle = RenderIcon(castle.gameObject, "Building_Haupthaus", Palette.Ally, false);
+        art.deposit = RenderIcon(deposit.gameObject, "Res_Deposit", Palette.Gold, false);
+    }
+
 }

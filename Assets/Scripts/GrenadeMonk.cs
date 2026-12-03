@@ -23,7 +23,7 @@ public class GrenadeMonk : Unit
         Vector3 aim = t.transform.position;
         Quaternion rest = throwArm ? throwArm.localRotation : Quaternion.identity;
         if (throwArm)
-            yield return Ease.Tween(0.3f, k => { if (throwArm) throwArm.localRotation = Quaternion.Slerp(rest, Quaternion.Euler(-160f, 0f, 0f), k); }, Ease.OutCubic, unscaled: false);
+            yield return Ease.Tween(0.3f, k => { if (throwArm) throwArm.localRotation = Quaternion.Slerp(rest, Quaternion.Euler(0f, 0f, 160f), k); }, Ease.OutCubic, unscaled: false);
         Sfx.PlayAt("choir", transform.position, 0.55f, 0f);
 
         bool recite = Random.value < 0.4f; // the full gag only now and then
@@ -41,7 +41,7 @@ public class GrenadeMonk : Unit
 
         if (t != null && !t.IsDead) aim = t.transform.position;
         if (throwArm)
-            yield return Ease.Tween(0.12f, k => { if (throwArm) throwArm.localRotation = Quaternion.Slerp(Quaternion.Euler(-160f, 0f, 0f), Quaternion.Euler(30f, 0f, 0f), k); }, x => x, unscaled: false);
+            yield return Ease.Tween(0.12f, k => { if (throwArm) throwArm.localRotation = Quaternion.Slerp(Quaternion.Euler(0f, 0f, 160f), Quaternion.Euler(0f, 0f, -30f), k); }, x => x, unscaled: false);
         if (grenade) grenade.gameObject.SetActive(false);
 
         var team = Team;
@@ -57,7 +57,7 @@ public class GrenadeMonk : Unit
 
         yield return new WaitForSeconds(0.4f);
         if (throwArm)
-            yield return Ease.Tween(0.3f, k => { if (throwArm) throwArm.localRotation = Quaternion.Slerp(Quaternion.Euler(30f, 0f, 0f), rest, k); }, Ease.OutCubic, unscaled: false);
+            yield return Ease.Tween(0.3f, k => { if (throwArm) throwArm.localRotation = Quaternion.Slerp(Quaternion.Euler(0f, 0f, -30f), rest, k); }, Ease.OutCubic, unscaled: false);
         if (grenade) grenade.gameObject.SetActive(true);
         busy = false;
     }

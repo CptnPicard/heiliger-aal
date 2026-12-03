@@ -3,10 +3,15 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
-public enum UnitKind { Rabbit, BlackKnight, Rider, Monk, Catapult, Prophet }
+public enum UnitKind { Rabbit, BlackKnight, Rider, Monk, Catapult, Prophet, Peasant }
 
-// Base for every troop: walks the lane toward the enemy castle, fights enemy
-// units on the way, then enemy buildings. Subclasses change the attack and motion.
+public enum OrderType { Idle, Move, AttackMove, Attack }
+
+// Base for every unit, steered like in Warcraft 3: it stands still until given an
+// order. Idle units defend themselves (they attack enemies that come within
+// aggro range, chase a little, then walk back). Move ignores enemies, Attack goes
+// for one target, AttackMove walks to a point and fights everything on the way.
+// Subclasses change the attack and the motion.
 [RequireComponent(typeof(NavMeshAgent), typeof(Health))]
 public class Unit : MonoBehaviour
 {
@@ -20,6 +25,8 @@ public class Unit : MonoBehaviour
     public float attackInterval = 1f;
     public float attackRange = 1.1f;
     public float aggroRange = 6f;
+    [Tooltip("How far an idle unit chases before it gives up and walks back.")]
+    public float leash = 9f;
 
     [Header("Rig")]
     public Transform body;
@@ -34,12 +41,19 @@ public class Unit : MonoBehaviour
     public Health Health { get; private set; }
     public NavMeshAgent Agent { get; private set; }
     public Team Team => Health.team;
+    public OrderType Order { get; private set; }
+    public Health OrderTarget => orderTarget;
+    public Vector3 OrderPoint => orderPoint;
+    public UnitDef Def { get; set; }
 
     protected Health target;
     protected float cooldown;
     protected float phase;
     protected bool busy;   // a scripted attack (monk ritual, prophet prayer) is running
-    float retarget;
+    Health orderTarget;
+    Vector3 orderPoint, anchor;
+    float retarget, repath;
+    Vector3 lastDest;
     float lastSpoke = -99f;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
@@ -62,90 +76,197 @@ public class Unit : MonoBehaviour
         Health.team = team;
         if (tint) tint.Apply(team);
         cooldown = Random.Range(0f, attackInterval);
+        anchor = transform.position;
+        Order = OrderType.Idle;
     }
 
     protected virtual void OnTeamChanged()
     {
         if (tint) tint.Apply(Team);
-        target = null;
-        retarget = 0f;
-        if (Agent.isOnNavMesh) Agent.ResetPath();
+        CommandStop();
     }
 
+    // ------------------------------------------------------------------ orders
+    public virtual void CommandMove(Vector3 point)
+    {
+        if (Health.IsDead) return;
+        OnNewOrder();
+        Order = OrderType.Move;
+        orderPoint = point;
+        target = null;
+        SetDestination(point, force: true);
+    }
+
+    public virtual void CommandAttackMove(Vector3 point)
+    {
+        if (Health.IsDead) return;
+        OnNewOrder();
+        Order = OrderType.AttackMove;
+        orderPoint = point;
+        target = null;
+        retarget = 0f;
+        SetDestination(point, force: true);
+    }
+
+    public virtual void CommandAttack(Health t)
+    {
+        if (Health.IsDead || t == null || t.IsDead || t.team == Team) return;
+        OnNewOrder();
+        Order = OrderType.Attack;
+        orderTarget = t;
+        target = t;
+        repath = 0f;
+    }
+
+    public virtual void CommandStop()
+    {
+        OnNewOrder();
+        GoIdle();
+    }
+
+    // A subclass drops its own job (gathering, building) when a new order comes.
+    protected virtual void OnNewOrder() { }
+
+    protected void GoIdle()
+    {
+        Order = OrderType.Idle;
+        orderTarget = null;
+        target = null;
+        anchor = transform.position;
+        if (Agent && Agent.isOnNavMesh) Agent.ResetPath();
+    }
+
+    // ------------------------------------------------------------------ update
     protected virtual void Update()
     {
         var loop = GameLoop.Instance;
         bool running = loop != null && loop.State == RunState.Running;
-        if (!running || !Agent.isOnNavMesh || Health.IsDead)
+        if (!running || !Agent.isOnNavMesh || Health.IsDead || busy)
         {
             if (Agent.isOnNavMesh) Agent.isStopped = true;
             Animate(0f);
             return;
         }
-        if (busy)
-        {
-            Agent.isStopped = true;
-            Animate(0f);
-            return;
-        }
-
-        retarget -= Time.deltaTime;
-        bool repath = false;
-        if (retarget <= 0f || target == null || target.IsDead || target.team == Team)
-        {
-            retarget = 0.35f;
-            var newTarget = PickTarget();
-            repath = newTarget != target;
-            target = newTarget;
-        }
-        if (target == null) { Agent.isStopped = true; Animate(0f); return; }
-
-        float dist = target.EdgeDistance(transform.position);
         cooldown -= Time.deltaTime;
+        if (!UpdateJob()) UpdateOrder();
+        Animate(Agent.velocity.magnitude / Mathf.Max(0.01f, Agent.speed));
+    }
+
+    // Peasants gather and build here; return true while a job runs.
+    protected virtual bool UpdateJob() => false;
+
+    void UpdateOrder()
+    {
+        switch (Order)
+        {
+            case OrderType.Move:
+                Agent.isStopped = false;
+                if (Arrived(orderPoint)) GoIdle();
+                break;
+
+            case OrderType.Attack:
+                if (orderTarget == null || orderTarget.IsDead || orderTarget.team == Team || !orderTarget.isActiveAndEnabled) { GoIdle(); break; }
+                Engage(orderTarget);
+                break;
+
+            case OrderType.AttackMove:
+                Acquire();
+                if (target != null) Engage(target);
+                else
+                {
+                    Agent.isStopped = false;
+                    SetDestination(orderPoint);
+                    if (Arrived(orderPoint)) GoIdle();
+                }
+                break;
+
+            default: // Idle: defend the spot
+                Acquire();
+                if (target != null && (transform.position - anchor).Flat().magnitude > leash)
+                    target = null; // gave up the chase
+                if (target != null) Engage(target);
+                else if ((transform.position - anchor).Flat().magnitude > 0.8f)
+                {
+                    Agent.isStopped = false;
+                    SetDestination(anchor);
+                }
+                else Agent.isStopped = true;
+                break;
+        }
+    }
+
+    void Acquire()
+    {
+        retarget -= Time.deltaTime;
+        if (retarget > 0f && target != null && !target.IsDead && target.team != Team) return;
+        retarget = 0.35f;
+        target = PickTarget();
+    }
+
+    // Nearest enemy unit within aggro range, else a structure in range.
+    protected virtual Health PickTarget()
+    {
+        if (aggroRange <= 0f) return null;
+        var enemyTeam = GameLoop.Opponent(Team);
+        var t = Health.Nearest(transform.position, enemyTeam, aggroRange, structures: false);
+        if (t != null) return t;
+        return Health.Nearest(transform.position, enemyTeam, aggroRange, structures: true);
+    }
+
+    protected void Engage(Health t)
+    {
+        float dist = t.EdgeDistance(transform.position);
         if (dist <= attackRange)
         {
             Agent.isStopped = true;
-            Face(target.transform.position);
+            Face(t.transform.position);
             if (cooldown <= 0f)
             {
                 cooldown = attackInterval;
-                Attack(target);
+                Attack(t);
             }
         }
         else
         {
             Agent.isStopped = false;
-            if (repath || (!Agent.hasPath && !Agent.pathPending)) MoveToward(target);
+            repath -= Time.deltaTime;
+            if (repath <= 0f || !Agent.hasPath)
+            {
+                repath = 0.3f;
+                MoveToward(t, attackRange * 0.6f);
+            }
         }
-        Animate(Agent.velocity.magnitude / Mathf.Max(0.01f, Agent.speed));
     }
 
-    protected virtual Health PickTarget()
+    protected bool Arrived(Vector3 point)
     {
-        var enemyTeam = GameLoop.Opponent(Team);
-        var t = Health.Nearest(transform.position, enemyTeam, aggroRange, structures: false);
-        if (t != null) return t;
-        // nearest enemy structure within reach, else march on the enemy castle
-        t = Health.Nearest(transform.position, enemyTeam, aggroRange * 1.5f, structures: true);
-        if (t != null) return t;
-        var castle = GameLoop.Instance.CastleOf(enemyTeam);
-        return castle ? castle.Health : null;
+        if (Agent.pathPending) return false;
+        float d = (transform.position - point).Flat().magnitude;
+        return d < 0.5f || Agent.remainingDistance <= Agent.stoppingDistance + 0.3f || (d < 2.5f && Agent.velocity.sqrMagnitude < 0.01f && Agent.remainingDistance < 2.5f);
     }
 
-    protected void MoveToward(Health t)
+    // Walk to just outside t's footprint, on the side facing us.
+    protected void MoveToward(Health t, float extra)
     {
-        Vector3 toMe = transform.position - t.transform.position;
-        toMe.y = 0f;
+        Vector3 toMe = (transform.position - t.transform.position).Flat();
         if (toMe.sqrMagnitude < 0.01f) toMe = Vector3.right;
-        Vector3 dest = t.transform.position + toMe.normalized * (t.radius + attackRange * 0.6f);
-        if (NavMesh.SamplePosition(dest, out var hit, 3f, NavMesh.AllAreas)) dest = hit.position;
-        Agent.SetDestination(dest);
+        Vector3 dest = t.transform.position + toMe.normalized * (t.radius + extra);
+        SetDestination(dest, force: true);
+    }
+
+    protected void SetDestination(Vector3 point, bool force = false)
+    {
+        if (!Agent.isOnNavMesh) return;
+        if (!force && (point - lastDest).sqrMagnitude < 0.04f && (Agent.hasPath || Agent.pathPending)) return;
+        if (NavMesh.SamplePosition(point, out var hit, 4f, NavMesh.AllAreas)) point = hit.position;
+        lastDest = point;
+        Agent.isStopped = false;
+        Agent.SetDestination(point);
     }
 
     protected void Face(Vector3 point)
     {
-        Vector3 look = point - transform.position;
-        look.y = 0f;
+        Vector3 look = (point - transform.position).Flat();
         if (look.sqrMagnitude > 0.01f)
             transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(look), Time.deltaTime * 10f);
     }
@@ -192,6 +313,9 @@ public class Unit : MonoBehaviour
         lastSpoke = Time.time;
         Hud.Instance?.Say(transform, line, Palette.TeamColor(Team));
     }
+
+    // Selected by the player: some units answer now and then.
+    public virtual void OnSelected() { }
 
     protected virtual void Die()
     {

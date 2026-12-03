@@ -18,7 +18,7 @@ public class Rabbit : Unit
         leaping = true;
         yield return Ease.Tween(0.24f, k =>
         {
-            if (body) body.localPosition = new Vector3(0f, bodyBaseY + Mathf.Sin(k * Mathf.PI) * 0.7f, Mathf.Sin(k * Mathf.PI) * 0.55f);
+            if (body) body.localPosition = new Vector3(Mathf.Sin(k * Mathf.PI) * 0.55f, bodyBaseY + Mathf.Sin(k * Mathf.PI) * 0.7f, 0f);
         }, x => x, unscaled: false);
         if (t != null && !t.IsDead)
         {
@@ -43,9 +43,9 @@ public class Rabbit : Unit
         float hop = Mathf.Max(0f, Mathf.Sin(phase * 2f * Mathf.PI));
         float amp = Mathf.Lerp(0.06f, 0.32f, speedN);
         body.localPosition = new Vector3(0f, bodyBaseY + hop * amp, 0f);
-        body.localRotation = Quaternion.Euler(-hop * 12f * speedN, 0f, 0f);
+        body.localRotation = Quaternion.Euler(0f, 0f, hop * 12f * speedN);
         float sway = Mathf.Sin(Time.time * 3f + phase) * 6f;
-        if (earL) earL.localRotation = Quaternion.Euler(-10f - hop * 25f, 0f, 12f + sway);
-        if (earR) earR.localRotation = Quaternion.Euler(-10f - hop * 25f, 0f, -12f - sway);
+        if (earL) earL.localRotation = Quaternion.Euler(0f, 0f, 8f + hop * 25f + sway);
+        if (earR) earR.localRotation = Quaternion.Euler(0f, 0f, -4f + hop * 18f - sway);
     }
 }

@@ -2,7 +2,7 @@ using Unity.Cinemachine;
 using UnityEngine;
 
 // Switches between the title wide shot (slow drift over the map) and the
-// gameplay camera that follows the hero.
+// gameplay camera that follows the RtsCamera pivot.
 public class CameraDirector : MonoBehaviour
 {
     public CinemachineCamera titleCam;

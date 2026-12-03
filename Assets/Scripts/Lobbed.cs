@@ -27,7 +27,7 @@ public class Lobbed : MonoBehaviour
         if (grenadeVisual) grenadeVisual.SetActive(kind == LobKind.Grenade);
         if (boulderVisual) boulderVisual.SetActive(kind == LobKind.Boulder);
         if (cowVisual) cowVisual.SetActive(kind == LobKind.Cow);
-        spin = kind == LobKind.Cow ? new Vector3(200f, 90f, 160f) : new Vector3(360f, 120f, 0f);
+        spin = new Vector3(0f, 0f, kind == LobKind.Cow ? 260f : -360f); // cut-outs tumble in the picture plane
         transform.position = a;
     }
 

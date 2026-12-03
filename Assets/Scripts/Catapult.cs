@@ -10,7 +10,7 @@ public class Catapult : Unit
     public Transform[] wheels;
     public float blastRadius = 2.2f;
     [Range(0f, 1f)] public float cowChance = 0.12f;
-    // the arm points backward (-Z); rotating about X swings it up and over the front
+    // the arm points backward in the picture; turning about Z swings it up and over the front
     const float RestAngle = -15f, FireAngle = 105f;
 
     protected override void Attack(Health t)
@@ -24,7 +24,7 @@ public class Catapult : Unit
         Vector3 aim = t.transform.position;
         bool cow = Random.value < cowChance;
         if (arm)
-            yield return Ease.Tween(0.14f, k => { if (arm) arm.localRotation = Quaternion.Euler(Mathf.Lerp(RestAngle, FireAngle, k), 0f, 0f); }, x => x * x, unscaled: false);
+            yield return Ease.Tween(0.14f, k => { if (arm) arm.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Lerp(RestAngle, FireAngle, k)); }, x => x * x, unscaled: false);
         Sfx.PlayAt("thunk", transform.position, 0.6f);
         if (cow) Sfx.PlayAt("moo", transform.position, 0.7f, 0.05f);
         if (loadedRock) loadedRock.gameObject.SetActive(false);
@@ -42,7 +42,7 @@ public class Catapult : Unit
         yield return new WaitForSeconds(0.25f);
         busy = false;
         if (arm)
-            yield return Ease.Tween(1.2f, k => { if (arm) arm.localRotation = Quaternion.Euler(Mathf.Lerp(FireAngle, RestAngle, k), 0f, 0f); }, Ease.OutCubic, unscaled: false);
+            yield return Ease.Tween(1.2f, k => { if (arm) arm.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Lerp(FireAngle, RestAngle, k)); }, Ease.OutCubic, unscaled: false);
         if (loadedRock) loadedRock.gameObject.SetActive(true);
     }
 
@@ -54,6 +54,6 @@ public class Catapult : Unit
         body.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(phase * Mathf.PI * 2f) * 1.5f * speedN);
         if (wheels != null)
             foreach (var w in wheels)
-                if (w) w.localRotation = Quaternion.Euler(phase * 360f, 0f, 90f);
+                if (w) w.localRotation = Quaternion.Euler(0f, 0f, -phase * 360f);
     }
 }

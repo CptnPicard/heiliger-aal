@@ -12,10 +12,12 @@ public class BlackKnight : Unit
 
     static readonly float[] thresholds = { 0.75f, 0.5f, 0.25f };
     int stage;
+    Transform legParent; // the legs hang here until they come off
 
     protected override void Awake()
     {
         base.Awake();
+        legParent = legL ? legL.parent : null;
         Health.Damaged += (_, __) =>
         {
             while (stage < 3 && Health.Fraction <= thresholds[stage] && !Health.IsDead) LoseLimb(stage++);
@@ -60,7 +62,7 @@ public class BlackKnight : Unit
         Vector3 p0 = part.position;
         Quaternion r0 = part.rotation;
         Vector3 p1 = new Vector3(p0.x, 0.15f, p0.z) + Random.insideUnitSphere.Flat() * 0.8f;
-        Quaternion r1 = Quaternion.Euler(90f, Random.Range(0f, 360f), 0f);
+        Quaternion r1 = Quaternion.Euler(80f, 0f, Random.Range(-60f, 60f));
         yield return Ease.Tween(0.35f, k =>
         {
             if (!part) return;
@@ -87,8 +89,8 @@ public class BlackKnight : Unit
         {
             base.Animate(speedN);
             float swing = Mathf.Sin(phase * 2f * Mathf.PI) * 28f * speedN;
-            if (legL && legL.parent == transform) legL.localRotation = Quaternion.Euler(swing, 0f, 0f);
-            if (legR && legR.parent == transform) legR.localRotation = Quaternion.Euler(-swing, 0f, 0f);
+            if (legL && legL.parent == legParent) legL.localRotation = Quaternion.Euler(0f, 0f, swing);
+            if (legR && legR.parent == legParent) legR.localRotation = Quaternion.Euler(0f, 0f, -swing);
             return;
         }
         // legless: the torso hops along
@@ -101,8 +103,8 @@ public class BlackKnight : Unit
     protected override void Die()
     {
         // the remaining limbs scatter too
-        if (legL && legL.parent == transform) Drop(legL);
-        if (legR && legR.parent == transform) Drop(legR);
+        if (legL && legL.parent == legParent) Drop(legL);
+        if (legR && legR.parent == legParent) Drop(legR);
         base.Die();
     }
 }

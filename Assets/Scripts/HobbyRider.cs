@@ -15,8 +15,8 @@ public class HobbyRider : Unit
         float gallop = Mathf.Abs(Mathf.Sin(phase * Mathf.PI));
         float amp = Mathf.Lerp(0.04f, 0.3f, speedN);
         body.localPosition = new Vector3(0f, bodyBaseY + gallop * amp, 0f);
-        body.localRotation = Quaternion.Euler(Mathf.Sin(phase * Mathf.PI * 2f) * 9f * speedN, 0f, 0f);
-        if (horseHead) horseHead.localRotation = Quaternion.Euler(-15f + Mathf.Sin(phase * Mathf.PI * 2f + 0.8f) * 14f * speedN, 0f, 0f);
+        body.localRotation = Quaternion.Euler(0f, 0f, -Mathf.Sin(phase * Mathf.PI * 2f) * 9f * speedN);
+        if (horseHead) horseHead.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(phase * Mathf.PI * 2f + 0.8f) * 14f * speedN);
 
         int hop = Mathf.FloorToInt(phase);
         if (hop != lastHop)

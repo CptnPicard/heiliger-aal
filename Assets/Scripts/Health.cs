@@ -5,7 +5,7 @@ using UnityEngine;
 
 public enum Team { Ally, Enemy }
 
-// Hit points for anything that can be attacked: hero, units, buildings, castles.
+// Hit points for anything that can be attacked: units, buildings, towers, Haupthaus.
 public class Health : MonoBehaviour
 {
     public Team team;
@@ -51,6 +51,15 @@ public class Health : MonoBehaviour
         if (punchTarget) punchTarget.localScale = baseScale;
     }
 
+    // Construction: a building grows its hit points as it goes up.
+    public void Heal(float amount)
+    {
+        if (IsDead || amount <= 0f) return;
+        Current = Mathf.Min(max, Current + amount);
+    }
+
+    public void SetCurrent(float value) => Current = Mathf.Clamp(value, 0.01f, max);
+
     public void SetMax(float value)
     {
         max = value;
@@ -64,14 +73,13 @@ public class Health : MonoBehaviour
         TeamChanged?.Invoke(this);
     }
 
-    // byHero: the player's hero dealt this hit. If it is the killing blow on an
-    // enemy, the player earns the bounty (gold only for last hits).
+    // siege: catapult damage, which ignores nonSiegeFactor. byHero is unused (kept
+    // for the projectile API).
     public void TakeDamage(float amount, bool byHero = false, bool siege = false)
     {
         if (IsDead || amount <= 0f) return;
         if (!siege) amount *= nonSiegeFactor;
         Current = Mathf.Max(0f, Current - amount);
-        if (Current <= 0f && byHero && team == Team.Enemy) GameLoop.Instance?.OnHeroLastHit(this);
         Damaged?.Invoke(this, amount);
         if (isActiveAndEnabled && punchTarget)
         {
