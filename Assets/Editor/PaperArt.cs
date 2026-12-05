@@ -1262,6 +1262,38 @@ public static class PaperArt
         return m;
     }
 
+    // The sand of a Sammelplatz, lying on the meadow in front of a Haupthaus:
+    // pale sand with pebbles and faint rake marks, its edges ragged and inked
+    // like the road's. `wM` x `hM` world metres (x across the picture).
+    public static Material SandYard(float wM, float hM)
+    {
+        const float k = 20f; // pixels per metre
+        int W = Mathf.CeilToInt(wM * k), H = Mathf.CeilToInt(hM * k);
+        var sand = Color.Lerp(Dirt, Straw, 0.35f);
+        var px = new Color32[W * H];
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+            {
+                var p = new Vector2(x, y);
+                // distance inside the ragged edge, in pixels
+                float d = Mathf.Min(
+                    Mathf.Min(x - (10 + TileNoise1(y, H, 36) * 14), (W - 1 - x) - (10 + TileNoise1(y + 300, H, 36) * 14)),
+                    Mathf.Min(y - (10 + TileNoise1(x + 600, W, 36) * 14), (H - 1 - y) - (10 + TileNoise1(x + 900, W, 36) * 14)));
+                Color c = sand * (0.93f + 0.07f * TileNoise(p, 32));
+                c = Color.Lerp(c * 0.9f, c, Mathf.Clamp01(d / 30f)); // a little darker towards the rim
+                if (Mathf.Abs(Mathf.Sin((x + TileNoise1(y, H, 48) * 10f) * 0.42f)) > 0.97f) c = Color.Lerp(c, Ink, 0.12f); // rake marks
+                if (Hash(x, y) > 0.986f) c = Color.Lerp(c, Ink, 0.55f);
+                if (Hash(x / 3, y / 3 + 51) > 0.992f) c = Color.Lerp(c, Ink, 0.45f);
+                if (d > -0.5f && d < 2.4f) c = Color.Lerp(c, Ink, 0.85f);
+                c.a = d > 0 ? 1f : 0f;
+                px[y * W + x] = c;
+            }
+        var tex = SavePng("Sammelplatz", px, TextureWrapMode.Clamp, W, H);
+        var m = CardMaterial("Sammelplatz", tex);
+        m.SetFloat("_Cull", 0f);
+        return m;
+    }
+
     // The dirt road: u runs along it (tiles), v across it with ragged inked edges.
     public static Material Road()
     {

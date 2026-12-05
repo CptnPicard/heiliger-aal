@@ -27,7 +27,8 @@ public class Command
 //   cancel. Left click on anything shows it in the info panel; on one of our
 //   buildings the card offers "Abreißen". Space: camera to the Haupthaus.
 //   1 / 2 (or the toggles above the minimap): the army gathers on the
-//   Sammelplatz in front of the Haupthaus / attacks the enemy Haupthaus.
+//   Sammelplatz in front of the Haupthaus / attacks the enemy Haupthaus;
+//   3 / 4 / 5: its formation there: Speerspitze, Reihen, Chaos.
 //   Esc pauses, any key starts, R restarts.
 public class InputRouter : MonoBehaviour
 {
@@ -254,6 +255,9 @@ public class InputRouter : MonoBehaviour
         if (kb.ctrlKey.isPressed || kb.leftMetaKey.isPressed || kb.rightMetaKey.isPressed) return;
         if (kb.digit1Key.wasPressedThisFrame) { OrderArmy(Stance.Gather); return; }
         if (kb.digit2Key.wasPressedThisFrame) { OrderArmy(Stance.Attack); return; }
+        if (kb.digit3Key.wasPressedThisFrame) { OrderFormation(Formation.Spearhead); return; }
+        if (kb.digit4Key.wasPressedThisFrame) { OrderFormation(Formation.Rows); return; }
+        if (kb.digit5Key.wasPressedThisFrame) { OrderFormation(Formation.Chaos); return; }
         for (int s = 0; s < SlotKeys.Length; s++)
         {
             if (!kb[SlotKeys[s]].wasPressedThisFrame) continue;
@@ -272,6 +276,16 @@ public class InputRouter : MonoBehaviour
         army.Set(Team.Ally, s);
         Sfx.Play(s == Stance.Attack ? "horn" : "click", 0.7f, 0f);
         Hud.Instance?.Notice(s == Stance.Attack ? "Angriff! Auf die Burg der Franzosen!" : "Sammeln vor der Burg!", s == Stance.Attack ? Palette.Enemy : Palette.Ally);
+    }
+
+    // the formation on the Sammelplatz: Speerspitze (3), Reihen (4), Chaos (5)
+    public void OrderFormation(Formation f)
+    {
+        var army = Army.Instance;
+        var loop = GameLoop.Instance;
+        if (army == null || loop == null || loop.State != RunState.Running) return;
+        Sfx.Play("click", 0.6f, 0.05f);
+        army.SetFormation(Team.Ally, f);
     }
 
     public void Run(Command c)
@@ -433,9 +447,10 @@ public class InputRouter : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ the chessboard
-    // The whole board in faint light and dark squares, always, with each side's
-    // Sammelplatz in its colour. While placing, our half shows up stronger: taken
-    // squares are tinted red, the squares under the building green or red.
+    // The whole board in faint light and dark squares, always (the Sammelplatz
+    // is marked by its sand). While placing, our half shows up stronger: taken
+    // squares are tinted red, the squares under the building green or red, our
+    // Sammelplatz blue.
     Mesh board;
     GameObject boardGo;
     Color[] boardColors;
@@ -457,12 +472,8 @@ public class InputRouter : MonoBehaviour
             bool dark = ((c.x + c.y) & 1) == 0;
             bool ours = placing && BuildGrid.InHalf(Team.Ally, c);
             Color col = ours ? (dark ? PlaceDark : PlaceLight) : (dark ? FaintDark : FaintLight);
-            var rally = BuildGrid.RallyYardOf(c);
-            if (rally)
-            {
-                var team = rally.Health.team == Team.Ally ? Palette.Ally : Palette.Enemy;
-                col = Palette.WithAlpha(Color.Lerp(team, Color.white, dark ? 0f : 0.35f), ours ? 0.34f : 0.2f);
-            }
+            if (ours && BuildGrid.RallyYard(c))
+                col = Palette.WithAlpha(Color.Lerp(Palette.Ally, Color.white, dark ? 0f : 0.35f), 0.34f);
             if (ours)
             {
                 var occ = BuildGrid.At(c);

@@ -883,11 +883,6 @@ public class Hud : MonoBehaviour
         }
     }
 
-    public void PopGold()
-    {
-        StartCoroutine(Ease.Tween(0.15f, t => goldPanel.localScale = Vector3.one * (1f + 0.12f * Mathf.Sin(t * Mathf.PI)), x => x));
-    }
-
     public void FlashBaseHit()
     {
         var c = hitEdge.color;
@@ -1076,59 +1071,128 @@ public class Hud : MonoBehaviour
     float miniTop = 14f; // the top edge of the minimap's frame
 
     // ------------------------------------------------------------------ army orders
-    // Two toggles above the minimap: "Sammeln" (the army lines up on the
-    // Sammelplatz) and "Angriff!" (it marches on the enemy). Keys 1 and 2.
-    class Toggle { public Image back, icon; public TMP_Text label; public Stance stance; }
-    readonly Toggle[] toggles = new Toggle[2];
+    // Toggles above the minimap: "Sammeln" (the army lines up on the
+    // Sammelplatz) and "Angriff!" (it marches on the enemy), keys 1 and 2; below
+    // them the formation on the Sammelplatz: Speerspitze, Reihen, Chaos (3 4 5).
+    class Toggle { public Image back, icon; public TMP_Text label; public System.Func<bool> on; public Color tint, ink; public List<Image> dots; }
+    readonly List<Toggle> toggles = new List<Toggle>();
 
     void BuildArmy(Color panel)
     {
-        const float w = 448f, h = 104f;
+        const float w = 448f, h = 168f;
         var p = Panel(hudGroup.transform, "Army", new Vector2(0, 0), new Vector2(14, miniTop + 8f), new Vector2(w, h), panel);
         for (int i = 0; i < 2; i++)
         {
-            var t = new Toggle { stance = i == 0 ? Stance.Gather : Stance.Attack };
-            t.back = Spr(p, i == 0 ? "Sammeln" : "Angriff", art.button, new Vector2(0, 0.5f), new Vector2(22 + 101 + i * 210, 0), new Vector2(202, 70), Color.white);
-            t.icon = Img(t.back.transform, "Icon", new Vector2(0, 0.5f), new Vector2(36, 0), new Vector2(46, 46), Color.white);
-            t.icon.sprite = i == 0 ? art.rally : art.attack;
-            t.icon.enabled = t.icon.sprite != null;
-            t.icon.raycastTarget = false;
-            t.label = Text(t.back.transform, "Label", i == 0 ? "Sammeln" : "Angriff!", 30, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(22, 1), new Vector2(140, 50));
-            t.label.characterSpacing = 0;
-            var badge = Spr(t.back.transform, "Badge", art.badge, new Vector2(0, 1), new Vector2(6, -6), new Vector2(26, 26), Color.white);
-            badge.raycastTarget = false;
-            var key = Text(badge.transform, "Key", (i + 1).ToString(), 16, PaperC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(26, 26));
-            key.characterSpacing = 0;
-            var b = t.back.gameObject.AddComponent<Button>();
-            var nav = b.navigation; nav.mode = Navigation.Mode.None; b.navigation = nav;
-            var colors = b.colors;
-            colors.normalColor = Color.white;
-            colors.highlightedColor = new Color(1f, 0.93f, 0.8f, 1f);
-            colors.pressedColor = new Color(0.8f, 0.72f, 0.6f, 1f);
-            colors.selectedColor = Color.white;
-            b.colors = colors;
-            var stance = t.stance;
-            b.onClick.AddListener(() =>
+            var stance = i == 0 ? Stance.Gather : Stance.Attack;
+            var t = ArmyToggle(p, i == 0 ? "Sammeln" : "Angriff!", (i + 1).ToString(), new Vector2(22 + 101 + i * 210, 38), new Vector2(202, 64), 30,
+                i == 0 ? art.rally : art.attack, () => Army.Instance != null && Army.Instance.Of(Team.Ally) == stance,
+                i == 0 ? Palette.Ally : Palette.Enemy, i == 0 ? BlueInk : RedInk, () => InputRouter.Instance?.OrderArmy(stance));
+            toggles.Add(t);
+        }
+        // the formations as little dot pictures, seen from above, front to the right
+        for (int i = 0; i < 3; i++)
+        {
+            var f = (Formation)i;
+            var t = ArmyToggle(p, f.ToString(), (i + 3).ToString(), new Vector2(22 + 66 + i * 136, -40), new Vector2(132, 52), 22, null,
+                () => Army.Instance != null && Army.Instance.FormationOf(Team.Ally) == f, Palette.Gold, Ochre, () => InputRouter.Instance?.OrderFormation(f));
+            t.label.text = "";
+            t.dots = new List<Image>();
+            foreach (var d in FormationDots(f))
             {
-                EventSystem.current?.SetSelectedGameObject(null);
-                InputRouter.Instance?.OrderArmy(stance);
-            });
-            toggles[i] = t;
+                var dot = Img(t.back.transform, "Dot", new Vector2(0.5f, 0.5f), d + new Vector2(4f, 0f), new Vector2(10f, 10f), InkC);
+                dot.sprite = DotSprite();
+                dot.raycastTarget = false;
+                t.dots.Add(dot);
+            }
+            toggles.Add(t);
         }
     }
 
-    // the order in force is pressed in: blue ink on a tinted button
+    // where the dots of a formation's picture go (pixels from the middle)
+    static Vector2[] FormationDots(Formation f)
+    {
+        var d = new List<Vector2>();
+        switch (f)
+        {
+            case Formation.Spearhead: // a wedge, its tip towards the enemy
+                for (int r = 0; r < 4; r++)
+                    for (int i = 0; i <= r; i++)
+                        d.Add(new Vector2(22f - r * 15f, (i - r * 0.5f) * 12f));
+                break;
+            case Formation.Rows: // three rows of four
+                for (int r = 0; r < 3; r++)
+                    for (int i = 0; i < 3; i++)
+                        d.Add(new Vector2(18f - r * 18f, (i - 1f) * 13f));
+                break;
+            default: // everybody anywhere
+                d.AddRange(new[] { new Vector2(-24, 11), new Vector2(-6, 15), new Vector2(13, 9), new Vector2(27, 14), new Vector2(-15, -2),
+                    new Vector2(3, -1), new Vector2(21, -6), new Vector2(-27, -14), new Vector2(-5, -15), new Vector2(12, -17) });
+                break;
+        }
+        return d.ToArray();
+    }
+
+    Sprite dotSprite;
+    Sprite DotSprite()
+    {
+        if (dotSprite) return dotSprite;
+        const int n = 32;
+        var tex = new Texture2D(n, n, TextureFormat.RGBA32, true) { filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp };
+        var px = new Color32[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float r = new Vector2(x + 0.5f - n * 0.5f, y + 0.5f - n * 0.5f).magnitude;
+                px[y * n + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(n * 0.5f - 1f - r) * 255));
+            }
+        tex.SetPixels32(px);
+        tex.Apply(true); // mipmaps: still round when drawn small
+        dotSprite = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f), 100f);
+        return dotSprite;
+    }
+
+    Toggle ArmyToggle(RectTransform p, string label, string key, Vector2 pos, Vector2 size, float fontSize, Sprite icon, System.Func<bool> on, Color tint, Color ink, System.Action click)
+    {
+        var t = new Toggle { on = on, tint = tint, ink = ink };
+        t.back = Spr(p, label, art.button, new Vector2(0, 0.5f), pos, size, Color.white);
+        float iconW = 0f;
+        if (icon)
+        {
+            iconW = size.y * 0.7f;
+            t.icon = Img(t.back.transform, "Icon", new Vector2(0, 0.5f), new Vector2(10 + iconW * 0.5f, 0), new Vector2(iconW, iconW), Color.white);
+            t.icon.sprite = icon;
+            t.icon.raycastTarget = false;
+        }
+        t.label = Text(t.back.transform, "Label", label, fontSize, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(iconW * 0.5f, 1), new Vector2(size.x - iconW - 12, size.y - 10));
+        t.label.characterSpacing = 0;
+        t.label.enableAutoSizing = true; t.label.fontSizeMin = 14; t.label.fontSizeMax = fontSize;
+        var badge = Spr(t.back.transform, "Badge", art.badge, new Vector2(0, 1), new Vector2(6, -6), new Vector2(24, 24), Color.white);
+        badge.raycastTarget = false;
+        var k = Text(badge.transform, "Key", key, 15, PaperC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(24, 24));
+        k.characterSpacing = 0;
+        var b = t.back.gameObject.AddComponent<Button>();
+        var nav = b.navigation; nav.mode = Navigation.Mode.None; b.navigation = nav;
+        var colors = b.colors;
+        colors.normalColor = Color.white;
+        colors.highlightedColor = new Color(1f, 0.93f, 0.8f, 1f);
+        colors.pressedColor = new Color(0.8f, 0.72f, 0.6f, 1f);
+        colors.selectedColor = Color.white;
+        b.colors = colors;
+        b.onClick.AddListener(() => { EventSystem.current?.SetSelectedGameObject(null); click(); });
+        return t;
+    }
+
+    // the order in force is pressed in: coloured ink on a tinted button
     void UpdateArmy()
     {
-        var army = Army.Instance;
         foreach (var t in toggles)
         {
-            if (t == null) continue;
-            bool on = army != null && army.Of(Team.Ally) == t.stance;
-            t.back.color = on ? Color.Lerp(Color.white, t.stance == Stance.Attack ? Palette.Enemy : Palette.Ally, 0.45f) : Color.white;
-            t.label.color = on ? (t.stance == Stance.Attack ? RedInk : BlueInk) : Faded(0.55f);
+            bool on = t.on();
+            t.back.color = on ? Color.Lerp(Color.white, t.tint, 0.45f) : Color.white;
+            t.label.color = on ? t.ink : Faded(0.55f);
             t.label.fontStyle = on ? FontStyles.Bold : FontStyles.Normal;
-            t.icon.color = on ? Color.white : Palette.WithAlpha(Color.white, 0.5f);
+            if (t.icon) t.icon.color = on ? Color.white : Palette.WithAlpha(Color.white, 0.5f);
+            if (t.dots != null) foreach (var d in t.dots) d.color = on ? t.ink : Faded(0.5f);
         }
     }
     readonly List<Image> miniPool = new List<Image>();

@@ -598,6 +598,18 @@ public static class BuildGame
             var rr = road.AddComponent<MeshRenderer>();
             rr.sharedMaterial = PaperArt.Road();
             rr.shadowCastingMode = ShadowCastingMode.Off;
+
+            // the sand of each side's Sammelplatz (BuildGrid.RallyYard): cells
+            // RallyNear..RallyFar in front of the castle, RallyHalf to each side,
+            // a little wider for the ragged edge; over the road
+            float depth = BuildGrid.RallyFar - BuildGrid.RallyNear + 1f, width = 2f * BuildGrid.RallyHalf + 1f;
+            var sandMat = PaperArt.SandYard(depth, width);
+            foreach (var side in new[] { -1f, 1f })
+            {
+                float mid = side * CastleX - side * (BuildGrid.RallyNear + BuildGrid.RallyFar) * 0.5f;
+                var yard = Mesh0(flatQuad, "Sammelplatz", world, new Vector3(mid, 0.035f, 0f), new Vector3(depth, 1f, width), Vector3.zero, sandMat);
+                yard.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+            }
         }
 
         // flowers and grass tufts in clusters, never on the path, plots or castles
@@ -853,24 +865,6 @@ public static class BuildGame
         return b;
     }
 
-    // A paper sheet standing in `parent`: its picture faces local -z (as a card
-    // does), its foot at `pos`. Size from the picture, unless given.
-    static Transform Sheet(Transform parent, PaperSprite sp, Vector3 pos, Quaternion rot, Vector2? size = null, bool team = false, (PaperSprite, PaperSprite) teamSp = default)
-    {
-        var h = new GameObject("Sheet").transform;
-        h.SetParent(parent, false);
-        h.localPosition = pos;
-        h.localRotation = rot;
-        var r = team ? PaperArt.TeamCard(h, teamSp, Vector3.zero, new Vector2(0.5f, 0.01f))
-                     : PaperArt.Card(h, sp, Vector3.zero, new Vector2(0.5f, 0.01f));
-        if (size.HasValue)
-        {
-            r.transform.localScale = new Vector3(size.Value.x, size.Value.y, 1f);
-            r.transform.localPosition = new Vector3(0f, size.Value.y * 0.49f, 0f);
-        }
-        return h;
-    }
-
     // a sheet lying flat at height y, picture up
     static void Lid(Transform parent, PaperSprite sp, Vector3 pos, Vector2 size)
     {
@@ -880,10 +874,6 @@ public static class BuildGame
         h.localRotation = Quaternion.LookRotation(Vector3.down, Vector3.forward);
         PaperArt.Card(h, sp, Vector3.zero, new Vector2(0.5f, 0.5f)).transform.localScale = new Vector3(size.x, size.y, 1f);
     }
-
-    const float WallT = 0.9f;     // a gate: between its two arched sheets
-
-    static Quaternion Facing(Vector3 outward) => Quaternion.LookRotation(-outward, Vector3.up);
 
     // A cut-out standing up in `parent` (which must not turn), leaning back like
     // every other cut-out; its foot at `pos`.
@@ -897,39 +887,34 @@ public static class BuildGame
         return t;
     }
 
-    // The wooden strut behind an upright at `foot` (in the same parent): from
-    // `attach` up the back of the sheet down to the ground `reach` behind it,
-    // standing on a little crossbar.
-    static GameObject Strut(Transform parent, Vector3 foot, float attach, float reach)
+    // a fold of a north-south wall's zigzag is FoldH tall (about as high as a
+    // leaning strip); WallPiece places it between its creases
+    const float FoldH = 2.05f;
+
+    // one fold from crease a to crease b (feet on the ground), its picture to
+    // the camera's side (-z); cards are two-sided
+    static void Fold(Transform parent, PaperSprite sp, Vector3 a, Vector3 b)
     {
-        var stand = new GameObject("Stand").transform;
-        stand.SetParent(parent, false);
-        parent = stand;
-        float lean = PaperFacing.Lean * Mathf.Deg2Rad;
-        var top = foot + new Vector3(0f, attach * Mathf.Cos(lean), attach * Mathf.Sin(lean) + 0.03f);
-        var bottom = foot + new Vector3(0f, 0f, reach);
-        var along = top - bottom;
-        var upSide = new Vector3(0f, -along.normalized.z, along.normalized.y); // the face the camera sees
-        var h = new GameObject("Strut").transform;
+        var along = b - a;
+        var face = Vector3.Cross(Vector3.up, along).normalized; // perpendicular to the fold
+        if (face.z > 0f) face = -face;                          // the side the camera sees
+        var h = new GameObject("Fold").transform;
         h.SetParent(parent, false);
-        h.localPosition = (top + bottom) * 0.5f;
-        h.localRotation = Quaternion.LookRotation(-upSide, along);
-        PaperArt.Card(h, PaperArt.WallStrut(), Vector3.zero, new Vector2(0.5f, 0.5f)).transform.localScale = new Vector3(0.14f, along.magnitude, 1f);
-        Lid(parent, PaperArt.WallFoot(), bottom + new Vector3(0f, 0.015f, 0f), new Vector2(0.62f, 0.15f));
-        return stand.gameObject;
+        h.localPosition = (a + b) * 0.5f;
+        h.localRotation = Quaternion.LookRotation(-face, Vector3.up);
+        var r = PaperArt.Card(h, sp, Vector3.zero, new Vector2(0.5f, 0f));
+        r.transform.localScale = new Vector3(along.magnitude, FoldH, 1f);
+        r.transform.localPosition = new Vector3(0f, FoldH * 0.5f, 0f);
     }
 
-    const float StrutAttach = 1.25f, StrutReach = 2.4f;
-
-    // one square of wall, as flat cut-outs on wooden struts: a little flat
+    // one square of wall, as flat cut-outs: a little flat
     // tower where the wall turns or ends; arms to the neighbours (WallPiece
     // shows them). An arm across the screen is one strip with battlements; an
-    // arm into the screen is a straight sheet standing north-south, tipped
-    // towards the camera.
+    // arm into the screen is a fold of a zigzag sheet.
     static Building WallTemplate(Transform templates)
     {
         var arms = new Transform[4];
-        GameObject post = null, postStrut = null;
+        GameObject post = null;
         var b = BuildingTemplate(templates, "Mauer", v =>
         {
             var root = v.parent;
@@ -938,7 +923,6 @@ public static class BuildGame
             p.SetParent(v, false);
             var pf = new Vector3(0f, 0f, -0.12f); // in front of the strips it joins
             PaperArt.Card(Upright(p, root, "Tower", pf), PaperArt.WallPost(), Vector3.zero, new Vector2(0.5f, 0.01f));
-            postStrut = Strut(p, pf, 1.7f, StrutReach);
             post = p.gameObject;
             for (int i = 0; i < 4; i++)
             {
@@ -948,31 +932,18 @@ public static class BuildGame
                 {
                     // across: one strip from the middle of this square out to the
                     // next (WallPiece shortens it in x towards a gate or tower)
-                    float sx = i == 0 ? 1f : -1f;
                     PaperArt.Card(Upright(arm, root, "Strip", Vector3.zero), strip, Vector3.zero, new Vector2(i == 0 ? 0f : 1f, 0.01f), 3f / strip.w);
-                    Strut(arm, new Vector3(sx * 1.5f, 0f, 0f), StrutAttach, StrutReach);
                 }
                 else
                 {
-                    // into the screen: one straight sheet standing north-south
-                    // on the wall's line, from the middle of this square out to
-                    // the next (WallPiece shortens it in z towards a gate or
-                    // tower); it tips over its foot towards the camera (PaperTilt)
-                    var sheet = new GameObject("Sheet").transform;
-                    sheet.SetParent(arm, false);
-                    // a picture on each side, so the side the camera sees is
-                    // the lit front of a card (PaperTilt shows the right one)
-                    var tilt = sheet.gameObject.AddComponent<PaperTilt>();
-                    foreach (var east in new[] { false, true })
-                    {
-                        var face = new GameObject(east ? "FaceEast" : "FaceWest").transform;
-                        face.SetParent(sheet, false);
-                        face.localRotation = Quaternion.LookRotation(east ? Vector3.left : Vector3.right, Vector3.up);
-                        // the card's x runs along -z on the west face, along +z on the east face
-                        bool fromRight = (i == 1) != east;
-                        PaperArt.Card(face, strip, Vector3.zero, new Vector2(fromRight ? 1f : 0f, 0.01f), 3f / strip.w);
-                        if (east) tilt.faceEast = face.gameObject; else tilt.faceWest = face.gameObject;
-                    }
+                    // into the screen: a zigzag sheet, one fold per square (a
+                    // whole zag every two squares), from a crease left of the
+                    // wall's line in the middle of this square to one right of
+                    // it in the middle of the next. WallPiece mirrors it on
+                    // every other row so the creases meet, and shortens it in z
+                    // towards a gate or tower. It stands upright on its own and
+                    // shows the camera (looking north) its face.
+                    Fold(arm, strip, new Vector3(-WallPiece.FoldX, 0f, 0f), new Vector3(WallPiece.FoldX, 0f, (i == 1 ? 1f : -1f) * BuildGrid.Cell));
                 }
                 arm.gameObject.SetActive(false);
                 arms[i] = arm;
@@ -982,38 +953,60 @@ public static class BuildGame
         var wp = b.gameObject.AddComponent<WallPiece>();
         wp.arms = arms;
         wp.post = post;
-        wp.postStrut = postStrut;
         return b;
     }
 
-    // a gate: two arched sheets with the wings between them and a walkway over
-    // the arch; turned in line with the wall (WallPiece). No obstacle: the Gate
-    // script lets friends through and holds foes.
+    // A gate, in the walls' style: a stone arch cut out of paper with its two
+    // wooden wings in front. In a wall across the screen it stands up facing the
+    // camera, like a strip; in a wall running north-south it is one fold of
+    // the wall's zigzag.
+    // WallPiece shows the one that fits. No obstacle: the Gate script lets
+    // friends through and holds foes.
     static Building GateTemplate(Transform templates)
     {
         var wings = new List<Transform>();
-        Transform turn = null;
+        GameObject across = null, along = null;
         var b = BuildingTemplate(templates, "Tor", v =>
         {
-            turn = new GameObject("Turn").transform;
-            turn.SetParent(v, false);
+            var root = v.parent;
             var arch = PaperArt.TorBogen();
-            foreach (var side in new[] { -1f, 1f })
-                Sheet(turn, arch, new Vector3(0f, 0f, side * WallT * 0.5f), Facing(new Vector3(0, 0, side)), new Vector2(3.04f, 3.12f));
-            Lid(turn, PaperArt.WallWalk(), new Vector3(0f, 2.42f, 0f), new Vector2(3.04f, WallT));
-            foreach (var left in new[] { true, false })
+            const float k = 1.04f; // arch and wings a little over a square wide
+
+            // the arch and its wings on a picture plane (x across, y up, the picture to -z)
+            void Picture(Transform plane)
             {
-                var w = new GameObject(left ? "WingL" : "WingR").transform;
-                w.SetParent(turn, false);
-                w.localPosition = new Vector3((left ? -0.86f : 0.86f) * 1.04f, 0f, 0f);
-                PaperArt.TeamCard(w, PaperArt.TorFluegel(left), Vector3.zero, new Vector2(left ? 0f : 1f, 0f), 1.04f);
-                wings.Add(w);
+                var a = PaperArt.Card(plane, arch, Vector3.zero, new Vector2(0.5f, 0.01f), k);
+                foreach (var left in new[] { true, false })
+                {
+                    var w = new GameObject(left ? "WingL" : "WingR").transform;
+                    w.SetParent(plane, false);
+                    w.localPosition = new Vector3((left ? -0.86f : 0.86f) * k, 0f, -0.02f); // just in front of the arch
+                    PaperArt.TeamCard(w, PaperArt.TorFluegel(left), Vector3.zero, new Vector2(left ? 0f : 1f, 0f), k);
+                    wings.Add(w);
+                }
             }
+
+            var ac = new GameObject("Across").transform;
+            ac.SetParent(v, false);
+            Picture(Upright(ac, root, "Arch", Vector3.zero));
+            across = ac.gameObject;
+
+            var al = new GameObject("Along").transform;
+            al.SetParent(v, false);
+            // one fold of the zigzag, upright, from edge to edge of the square
+            // (WallPiece places it and stretches it to the fold's length)
+            var fold = new GameObject("Fold").transform;
+            fold.SetParent(al, false);
+            Picture(fold);
+            along = al.gameObject;
+            along.SetActive(false);
         }, 550f, 1.6f, 3.0f);
         Object.DestroyImmediate(b.GetComponent<NavMeshObstacle>());
         b.GetComponent<Health>().nonSiegeFactor = 0.6f;
         b.gameObject.AddComponent<Gate>().wings = wings.ToArray();
-        b.gameObject.AddComponent<WallPiece>().turn = turn;
+        var wp = b.gameObject.AddComponent<WallPiece>();
+        wp.gateAcross = across;
+        wp.gateAlong = along;
         return b;
     }
 
@@ -1873,6 +1866,7 @@ public static class BuildGame
         Color ink = PaperArt.Ink, paper = PaperArt.PaperColor;
         Color meadow = Color.Lerp(paper, PaperArt.Hex("#9DB062"), 0.5f), wild = Color.Lerp(paper, PaperArt.Hex("#6F8A47"), 0.6f);
         Color road = Color.Lerp(paper, PaperArt.Hex("#C8A46A"), 0.65f);
+        Color sandC = Color.Lerp(paper, PaperArt.Hex("#D6C08A"), 0.7f);
         Color leaf = PaperArt.Hex("#5E7F3E"), leafDark = PaperArt.Hex("#3F5A2C");
         var px = new Color[W * H];
         for (int y = 0; y < H; y++)
@@ -1889,6 +1883,10 @@ public static class BuildGame
                     c = Color.Lerp(c, road, Cov(dr * sz));
                     c = Color.Lerp(c, ink, Cov(Mathf.Abs(dr * sz) - 0.9f) * 0.75f);
                 }
+                float ry = Mathf.Abs(wz) - BuildGrid.RallyHalf, rx = Mathf.Abs(Mathf.Abs(wx) - (CastleX - (BuildGrid.RallyNear + BuildGrid.RallyFar) * 0.5f)) - (BuildGrid.RallyFar - BuildGrid.RallyNear) * 0.5f;
+                float dy = Mathf.Max(rx, ry); // the Sammelplatz: sand
+                c = Color.Lerp(c, sandC, Cov(dy * sz));
+                c = Color.Lerp(c, ink, Cov(Mathf.Abs(dy * sz) - 0.9f) * 0.6f);
                 c = Grain(c, p, 0.06f);
                 c.a = 1f;
                 px[y * W + x] = c;

@@ -127,7 +127,6 @@ public class GameLoop : MonoBehaviour
             if (got > 0 && t == Team.Ally) Hud.Instance?.FloatText(mine.transform.position + Vector3.up * 2.5f, "+" + got, Palette.Gold);
         }
         gold[(int)t] += sum;
-        if (t == Team.Ally) Hud.Instance?.PopGold();
     }
 
     // Gold per second right now: Haupthaus plus working mines.

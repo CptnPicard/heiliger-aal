@@ -75,7 +75,11 @@ public class EnemyAI : MonoBehaviour
             army.Set(team, Stance.Attack);
             Hud.Instance?.Notice("Die Franzosen greifen an!", Palette.Enemy);
         }
-        else if (n <= regroupAt) army.Set(team, Stance.Gather);
+        else if (n <= regroupAt)
+        {
+            army.Set(team, Stance.Gather);
+            army.SetFormation(team, (Formation)Random.Range(0, 3)); // a new idea for the next wave
+        }
     }
 
     BuildingDef Pick(GameLoop loop)

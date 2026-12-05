@@ -131,6 +131,14 @@ public class Unit : MonoBehaviour
         if (foe) CommandAttackMove(foe.transform.position);
     }
 
+    // On the march, but first after an enemy in our own half (Army): it goes
+    // where that enemy is and fights whatever it meets there.
+    public void Hunt(Vector3 point)
+    {
+        Marching = true;
+        CommandAttackMove(point);
+    }
+
     // To its place in the formation on the Sammelplatz, and stay there.
     public void Rally(Vector3 slot)
     {
