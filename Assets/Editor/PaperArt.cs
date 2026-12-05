@@ -891,11 +891,11 @@ public static class PaperArt
     });
 
     // ================================================================= walls
-    // Walls are flat cut-outs like everything else, facing the camera: a strip
-    // with battlements cut into its top edge for a run across the screen, narrow
-    // flats one behind the other for a run into the screen (like the wings of a
-    // toy theatre), and a little flat tower where the wall turns or ends. Each
-    // stands up on a wooden strut behind it.
+    // Walls are flat cut-outs like everything else: a strip with battlements
+    // cut into its top edge for a run across the screen, facing the camera on a
+    // wooden strut; a run into the screen is the same strip standing north-south
+    // on the wall's line, tipped towards the camera; a little flat tower where
+    // the wall turns or ends.
     static readonly Func<Vector2, float> WallShade = p => 0.14f;
 
     public static PaperSprite WallPost() => Paint("MauerPfosten", 136, 300, HousePx, s =>
@@ -932,22 +932,6 @@ public static class PaperArt
         Func<Vector2, float> body = p => Box(p, new Vector2(153, 50), new Vector2(170, 46));
         s.Fill(body, StoneBlue, p => 0.3f, 30f, 5f);
         s.InkWhere(p => Box(p, new Vector2(153, 50), new Vector2(170, 38)), p => Bricks(new Vector2(p.y, p.x), 51f, 38f) * 0.7f);
-    });
-
-    // a narrow flat of a wall running into the screen: two merlons, a bit
-    // darker than the strips (it is the side we see)
-    public static PaperSprite WallFlat() => Paint("MauerFlach", 124, 220, HousePx, s =>
-    {
-        Func<Vector2, float> body = p =>
-        {
-            float d = Box(p, new Vector2(62, 82), new Vector2(58, 80));
-            d = Mathf.Min(d, Box(p, new Vector2(30, 184), new Vector2(17, 26)));
-            return Mathf.Min(d, Box(p, new Vector2(94, 184), new Vector2(17, 26)));
-        };
-        s.Fill(body, StoneBlue, p => 0.3f + Mathf.Abs(p.x - 62f) / 62f * 0.2f, 90f, 4.5f);
-        s.InkWhere(p => Box(p, new Vector2(62, 82), new Vector2(54, 76)), p => Bricks(p, 22, 41));
-        s.Fill(p => Box(p, new Vector2(62, 160), new Vector2(60, 5)), StoneBlue, p => 0.5f, 0f, 4.5f, 2.2f, 2f);
-        s.Fill(p => Ell(p, new Vector2(40, 8), new Vector2(15, 7)), Leaf, p => 0.3f, 60f, 3f, 2f, 2f);
     });
 
     // the wooden strut a cut-out leans on: a lath with its grain along it and a

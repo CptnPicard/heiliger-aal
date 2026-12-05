@@ -7,10 +7,11 @@ public enum UnitKind { Rabbit, BlackKnight, Rider, Monk, Catapult, Prophet, Peas
 
 public enum OrderType { Idle, Move, AttackMove, Attack }
 
-// Base for every unit. Nobody steers them: once out of its building a unit
-// marches on the enemy Haupthaus (March) and fights everything on the way
-// (AttackMove). When walls leave no way through, it breaks down the nearest
-// enemy structure. Subclasses change the attack and the motion.
+// Base for every unit. Nobody steers them one by one: their side's Army either
+// stands them in formation on the Sammelplatz (Rally) or sends them on the
+// enemy Haupthaus (March), where they fight everything on the way
+// (AttackMove). When walls leave no way through, a marcher breaks down the
+// nearest enemy structure. Subclasses change the attack and the motion.
 [RequireComponent(typeof(NavMeshAgent), typeof(Health))]
 public class Unit : MonoBehaviour
 {
@@ -46,6 +47,8 @@ public class Unit : MonoBehaviour
     public UnitDef Def { get; set; }
     public Health Target => target;
     public bool Marching { get; private set; }
+    // its own walking speed; on the march the agent keeps to the army's pace
+    public float Speed { get; protected set; }
 
     protected Health target;
     protected float cooldown;
@@ -64,6 +67,7 @@ public class Unit : MonoBehaviour
     {
         Agent = GetComponent<NavMeshAgent>();
         Health = GetComponent<Health>();
+        Speed = Agent.speed;
         Health.Died += _ => Die();
         Health.TeamChanged += _ => OnTeamChanged();
         phase = Random.value * 10f;
@@ -127,6 +131,20 @@ public class Unit : MonoBehaviour
         if (foe) CommandAttackMove(foe.transform.position);
     }
 
+    // To its place in the formation on the Sammelplatz, and stay there.
+    public void Rally(Vector3 slot)
+    {
+        Marching = false;
+        CommandMove(slot);
+    }
+
+    // stand looking that way (in formation: towards the enemy)
+    public void FaceTo(Vector3 dir)
+    {
+        dir = dir.Flat();
+        if (dir.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(dir);
+    }
+
     public virtual void CommandStop()
     {
         OnNewOrder();
@@ -157,6 +175,9 @@ public class Unit : MonoBehaviour
             return;
         }
         cooldown -= Time.deltaTime;
+        // marching in step: nobody runs ahead of the slowest, but a fight is at full speed
+        bool inStep = Marching && Order == OrderType.AttackMove && target == null && Army.Instance != null;
+        Agent.speed = inStep ? Mathf.Min(Speed, Army.Instance.Pace(Team)) : Speed;
         if (!UpdateJob()) UpdateOrder();
         Animate(Agent.velocity.magnitude / Mathf.Max(0.01f, Agent.speed));
     }

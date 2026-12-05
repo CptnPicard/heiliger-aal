@@ -49,7 +49,8 @@ public class GameLoop : MonoBehaviour
     [Header("Economy")]
     public int startGold = 400;
     public int startWood = 0;
-    public int maxUnitsPerTeam = 50;
+    [Tooltip("Units of one side on the field at once (they fill its Sammelplatz); production waits while it is full.")]
+    public int maxUnitsPerTeam = 20;
     [Tooltip("Seconds between pay-outs.")]
     public float incomeInterval = 2f;
     [Tooltip("Gold the Haupthaus brings in per pay-out.")]
@@ -84,6 +85,7 @@ public class GameLoop : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        if (!GetComponent<Army>()) gameObject.AddComponent<Army>(); // the two armies' orders
         Time.timeScale = 1f; // a restart from pause must not inherit timeScale 0
         for (int i = 0; i < 2; i++) { gold[i] = startGold; wood[i] = startWood; }
     }

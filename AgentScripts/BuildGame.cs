@@ -23,7 +23,7 @@ public static class BuildGame
     const string MeshDir = "Assets/Art/Meshes";
     const int UnitLayer = 2; // "Ignore Raycast": never blocks clicks or the NavMesh bake
     // the playable meadow: x in [-HX, HX], z in [-HZ, HZ]; forest beyond
-    const float HX = 75f, HZ = 32f, CastleX = 69f;
+    const float HX = 75f, HZ = 32f, CastleX = 60f;
     const float CamPitch = 50f;
 
     static System.Random rng;
@@ -76,12 +76,12 @@ public static class BuildGame
         // units are free: each production building sends one out every `time` seconds
         var units = new[]
         {
-            U("Weißer Hase", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 0, 0, 8f, Palette.Snow, rabbit),
-            U("Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 0, 0, 12f, Palette.Hay, rider),
-            U("Schwarzer Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 0, 0, 18f, Palette.StoneCool, knight),
-            U("Granatenmönch", "Zählt bis drei (ungefähr). Flächenschaden.", 0, 0, 16f, Palette.Gold, monk),
-            U("Katapult", "Einzige echte Waffe gegen Türme und Mauern. Manchmal fliegt eine Kuh.", 0, 0, 24f, Palette.Wood, catapult),
-            U("Prophet", "Predigt feindliche Truppen auf deine Seite.", 0, 0, 22f, Palette.Flower2, prophet),
+            U("Weißer Hase", "Flink, flauschig und gemeingefährlich. Beißt in alles.", 0, 0, 12f, Palette.Snow, rabbit),
+            U("Steckenpferd-Reiter", "Reiter ohne Pferd. Schnell, und man hört sie von Weitem.", 0, 0, 18f, Palette.Hay, rider),
+            U("Schwarzer Ritter", "Sehr zäh. Gibt nie auf, auch nicht ohne Arme.", 0, 0, 27f, Palette.StoneCool, knight),
+            U("Granatenmönch", "Zählt bis drei (ungefähr). Flächenschaden.", 0, 0, 24f, Palette.Gold, monk),
+            U("Katapult", "Einzige echte Waffe gegen Türme und Mauern. Manchmal fliegt eine Kuh.", 0, 0, 36f, Palette.Wood, catapult),
+            U("Prophet", "Predigt feindliche Truppen auf deine Seite.", 0, 0, 33f, Palette.Flower2, prophet),
         };
         string Every(int i) => $"Schickt alle {units[i].trainTime:0} s: {units[i].name}.";
         var defs = new[]
@@ -924,7 +924,8 @@ public static class BuildGame
     // one square of wall, as flat cut-outs on wooden struts: a little flat
     // tower where the wall turns or ends; arms to the neighbours (WallPiece
     // shows them). An arm across the screen is one strip with battlements; an
-    // arm into the screen is a row of narrow flats one behind the other.
+    // arm into the screen is a straight sheet standing north-south, tipped
+    // towards the camera.
     static Building WallTemplate(Transform templates)
     {
         var arms = new Transform[4];
@@ -933,7 +934,6 @@ public static class BuildGame
         {
             var root = v.parent;
             var strip = PaperArt.WallStrip();
-            var flat = PaperArt.WallFlat();
             var p = new GameObject("Post").transform;
             p.SetParent(v, false);
             var pf = new Vector3(0f, 0f, -0.12f); // in front of the strips it joins
@@ -954,11 +954,25 @@ public static class BuildGame
                 }
                 else
                 {
-                    // into the screen: flats every 0.75 m (WallPiece pulls them
-                    // in towards a gate or tower); +z also stands one in the middle
-                    float sz = i == 1 ? 1f : -1f;
-                    foreach (var d in i == 1 ? new[] { 0f, 0.75f, 1.5f, 2.25f } : new[] { 0.75f, 1.5f, 2.25f })
-                        PaperArt.Card(Upright(arm, root, "Flat", new Vector3(0f, 0f, sz * d)), flat, Vector3.zero, new Vector2(0.5f, 0.01f));
+                    // into the screen: one straight sheet standing north-south
+                    // on the wall's line, from the middle of this square out to
+                    // the next (WallPiece shortens it in z towards a gate or
+                    // tower); it tips over its foot towards the camera (PaperTilt)
+                    var sheet = new GameObject("Sheet").transform;
+                    sheet.SetParent(arm, false);
+                    // a picture on each side, so the side the camera sees is
+                    // the lit front of a card (PaperTilt shows the right one)
+                    var tilt = sheet.gameObject.AddComponent<PaperTilt>();
+                    foreach (var east in new[] { false, true })
+                    {
+                        var face = new GameObject(east ? "FaceEast" : "FaceWest").transform;
+                        face.SetParent(sheet, false);
+                        face.localRotation = Quaternion.LookRotation(east ? Vector3.left : Vector3.right, Vector3.up);
+                        // the card's x runs along -z on the west face, along +z on the east face
+                        bool fromRight = (i == 1) != east;
+                        PaperArt.Card(face, strip, Vector3.zero, new Vector2(fromRight ? 1f : 0f, 0.01f), 3f / strip.w);
+                        if (east) tilt.faceEast = face.gameObject; else tilt.faceWest = face.gameObject;
+                    }
                 }
                 arm.gameObject.SetActive(false);
                 arms[i] = arm;

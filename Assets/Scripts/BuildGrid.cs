@@ -49,6 +49,31 @@ public static class BuildGrid
         return false;
     }
 
+    // The Sammelplatz in front of each Haupthaus (towards the middle of the
+    // board): its army stands there in formation (Army), nobody builds on it.
+    // From RallyNear to RallyFar in front of the castle, RallyHalf to each side.
+    public const float RallyNear = 10f, RallyFar = 22f, RallyHalf = 10.5f;
+
+    // whose Sammelplatz the cell is on, or null
+    public static Castle RallyYardOf(Vector2Int c)
+    {
+        var p = Center(c);
+        var loop = GameLoop.Instance;
+        foreach (var castle in new[] { loop ? loop.playerCastle : null, loop ? loop.enemyCastle : null })
+        {
+            if (castle == null) continue;
+            var q = castle.transform.position;
+            float ahead = (p.x - q.x) * Ahead(q);
+            if (ahead > RallyNear && ahead < RallyFar && Mathf.Abs(p.z - q.z) < RallyHalf) return castle;
+        }
+        return null;
+    }
+
+    public static bool RallyYard(Vector2Int c) => RallyYardOf(c) != null;
+
+    // +1 or -1: which way along x is "in front of" a castle at q (towards the middle)
+    public static float Ahead(Vector3 q) => q.x > 0f ? -1f : 1f;
+
     // the 2 x 2 cells round a vein belong to its mine
     public static GoldDeposit VeinAt(Vector2Int c)
     {

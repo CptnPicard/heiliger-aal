@@ -41,6 +41,7 @@ public static class Placement
                 if (!BuildGrid.InBounds(c)) { reason = "Außerhalb des Bretts"; return false; }
                 if (!BuildGrid.InHalf(team, c)) { reason = "Nur auf der eigenen Hälfte"; return false; }
                 if (BuildGrid.CastleYard(c)) { reason = "Der Burghof bleibt frei"; return false; }
+                if (BuildGrid.RallyYard(c)) { reason = "Der Sammelplatz bleibt frei"; return false; }
                 if (spot.deposit == null && BuildGrid.VeinAt(c) != null) { reason = "Hier ist ein Goldvorkommen"; return false; }
                 var occ = BuildGrid.At(c);
                 if (occ == null)

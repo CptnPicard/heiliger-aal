@@ -3,8 +3,9 @@ using UnityEngine;
 
 // The French bot. Plays by the same rules as the player: builds on the
 // chessboard of its own half, puts Goldminen on the veins there, adds production
-// buildings (their units march on their own) and now and then a Wachturm in
-// front. Keeps the road free and saves up for the next thing on its list.
+// buildings and now and then a Wachturm in front. Keeps the road free and saves
+// up for the next thing on its list. Its army gathers on the Sammelplatz until
+// it is big enough, then attacks; each wave a little bigger than the last.
 public class EnemyAI : MonoBehaviour
 {
     public static EnemyAI Instance { get; private set; }
@@ -13,9 +14,16 @@ public class EnemyAI : MonoBehaviour
     public float thinkInterval = 1.5f;
     [Tooltip("Seconds before the bot builds anything at all.")]
     public float startDelay = 6f;
+    [Tooltip("Units on the Sammelplatz before the first attack; each wave needs `waveGrowth` more.")]
+    public int firstWave = 6;
+    public int waveGrowth = 2;
+    public int maxWave = 16;
+    [Tooltip("Back to the Sammelplatz when no more than this many are left.")]
+    public int regroupAt = 2;
 
     float timer;
     int step;
+    int wave;
     BuildingDef next;
 
     // the opening, then production at random with a tower every few buildings
@@ -47,11 +55,27 @@ public class EnemyAI : MonoBehaviour
     {
         var castle = loop.CastleOf(team);
         if (castle == null || castle.Health.IsDead) return;
+        Command(loop);
         next ??= Pick(loop);
         if (next == null) return;
         if (!loop.CanAfford(team, next.gold, next.wood)) return;
         if (TryBuild(loop, next, castle.transform.position)) { next = null; step++; }
         else { next = null; step++; } // no room for it: go on with the list
+    }
+
+    void Command(GameLoop loop)
+    {
+        var army = Army.Instance;
+        if (army == null) return;
+        int n = loop.UnitCount(team);
+        if (army.Of(team) == Stance.Gather)
+        {
+            if (n < Mathf.Min(maxWave, firstWave + wave * waveGrowth)) return;
+            wave++;
+            army.Set(team, Stance.Attack);
+            Hud.Instance?.Notice("Die Franzosen greifen an!", Palette.Enemy);
+        }
+        else if (n <= regroupAt) army.Set(team, Stance.Gather);
     }
 
     BuildingDef Pick(GameLoop loop)

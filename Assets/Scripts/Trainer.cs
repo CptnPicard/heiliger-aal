@@ -2,8 +2,9 @@ using UnityEngine;
 using UnityEngine.AI;
 
 // Sends out a unit every `trainTime` seconds, for free, as long as the side is
-// under its unit cap. New units march on the enemy Haupthaus by themselves and
-// fight whatever they meet on the way. Sits on the production buildings.
+// under its unit cap. New units join their side's Army: they line up on the
+// Sammelplatz or march on the enemy Haupthaus with the rest. Sits on the
+// production buildings.
 public class Trainer : MonoBehaviour
 {
     public UnitDef[] options;
@@ -51,7 +52,8 @@ public class Trainer : MonoBehaviour
         u.gameObject.SetActive(true);
         u.Def = def;
         u.Init(Team);
-        u.March();
+        if (Army.Instance) Army.Instance.Enlist(u);
+        else u.March();
         Fx.Instance?.Dust(hit.position, 0.5f);
         if (building) building.DoorPop();
         if (Team == Team.Ally) Sfx.PlayAt("blip", hit.position, 0.4f, 0.05f);

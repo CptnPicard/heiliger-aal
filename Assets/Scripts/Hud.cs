@@ -188,6 +188,7 @@ public class Hud : MonoBehaviour
 
         BuildInfoPanel(panel);
         BuildMinimap(panel);
+        BuildArmy(panel);
         BuildCard(panel);
 
         dragBox = Img(hudGroup.transform, "DragBox", new Vector2(0, 0), Vector2.zero, Vector2.zero, Palette.WithAlpha(PaperC, 0.18f));
@@ -530,7 +531,7 @@ public class Hud : MonoBehaviour
                     queueLabels[0].text = next.icon ? "" : Initials(next.name);
                     infoProgressBack.gameObject.SetActive(true);
                     SetFill(infoProgressFill, tr.Progress);
-                    status = tr.Blocked ? "Truppenlimit erreicht. Wartet." : $"Schickt alle {tr.Interval:0} s: {next.name}\nNächster in {Mathf.CeilToInt(tr.SecondsLeft)} s";
+                    status = tr.Blocked ? $"Sammelplatz voll ({loop.maxUnitsPerTeam} Einheiten). Wartet." : $"Schickt alle {tr.Interval:0} s: {next.name}\nNächster in {Mathf.CeilToInt(tr.SecondsLeft)} s";
                 }
             }
         }
@@ -643,6 +644,7 @@ public class Hud : MonoBehaviour
         SetFill(enemyFill, enemyShown);
 
         noticeText.alpha = Mathf.Clamp01((noticeUntil - Time.unscaledTime) / 0.4f);
+        UpdateArmy();
 
         if (titleGroup.alpha > 0.5f)
         {
@@ -1071,6 +1073,64 @@ public class Hud : MonoBehaviour
     // or drag jumps there; right click orders the selection (or sets the rally
     // point of a selected building).
     RectTransform miniMap, miniDots;
+    float miniTop = 14f; // the top edge of the minimap's frame
+
+    // ------------------------------------------------------------------ army orders
+    // Two toggles above the minimap: "Sammeln" (the army lines up on the
+    // Sammelplatz) and "Angriff!" (it marches on the enemy). Keys 1 and 2.
+    class Toggle { public Image back, icon; public TMP_Text label; public Stance stance; }
+    readonly Toggle[] toggles = new Toggle[2];
+
+    void BuildArmy(Color panel)
+    {
+        const float w = 448f, h = 104f;
+        var p = Panel(hudGroup.transform, "Army", new Vector2(0, 0), new Vector2(14, miniTop + 8f), new Vector2(w, h), panel);
+        for (int i = 0; i < 2; i++)
+        {
+            var t = new Toggle { stance = i == 0 ? Stance.Gather : Stance.Attack };
+            t.back = Spr(p, i == 0 ? "Sammeln" : "Angriff", art.button, new Vector2(0, 0.5f), new Vector2(22 + 101 + i * 210, 0), new Vector2(202, 70), Color.white);
+            t.icon = Img(t.back.transform, "Icon", new Vector2(0, 0.5f), new Vector2(36, 0), new Vector2(46, 46), Color.white);
+            t.icon.sprite = i == 0 ? art.rally : art.attack;
+            t.icon.enabled = t.icon.sprite != null;
+            t.icon.raycastTarget = false;
+            t.label = Text(t.back.transform, "Label", i == 0 ? "Sammeln" : "Angriff!", 30, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(22, 1), new Vector2(140, 50));
+            t.label.characterSpacing = 0;
+            var badge = Spr(t.back.transform, "Badge", art.badge, new Vector2(0, 1), new Vector2(6, -6), new Vector2(26, 26), Color.white);
+            badge.raycastTarget = false;
+            var key = Text(badge.transform, "Key", (i + 1).ToString(), 16, PaperC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.5f), new Vector2(0, 1), new Vector2(26, 26));
+            key.characterSpacing = 0;
+            var b = t.back.gameObject.AddComponent<Button>();
+            var nav = b.navigation; nav.mode = Navigation.Mode.None; b.navigation = nav;
+            var colors = b.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1f, 0.93f, 0.8f, 1f);
+            colors.pressedColor = new Color(0.8f, 0.72f, 0.6f, 1f);
+            colors.selectedColor = Color.white;
+            b.colors = colors;
+            var stance = t.stance;
+            b.onClick.AddListener(() =>
+            {
+                EventSystem.current?.SetSelectedGameObject(null);
+                InputRouter.Instance?.OrderArmy(stance);
+            });
+            toggles[i] = t;
+        }
+    }
+
+    // the order in force is pressed in: blue ink on a tinted button
+    void UpdateArmy()
+    {
+        var army = Army.Instance;
+        foreach (var t in toggles)
+        {
+            if (t == null) continue;
+            bool on = army != null && army.Of(Team.Ally) == t.stance;
+            t.back.color = on ? Color.Lerp(Color.white, t.stance == Stance.Attack ? Palette.Enemy : Palette.Ally, 0.45f) : Color.white;
+            t.label.color = on ? (t.stance == Stance.Attack ? RedInk : BlueInk) : Faded(0.55f);
+            t.label.fontStyle = on ? FontStyles.Bold : FontStyles.Normal;
+            t.icon.color = on ? Color.white : Palette.WithAlpha(Color.white, 0.5f);
+        }
+    }
     readonly List<Image> miniPool = new List<Image>();
     readonly Image[] miniView = new Image[4];
     int miniUsed;
@@ -1081,6 +1141,7 @@ public class Hud : MonoBehaviour
         const float w = 420f;
         float h = Mathf.Round(w * (mapRect.w - mapRect.y) / (mapRect.z - mapRect.x));
         var frame = Panel(hudGroup.transform, "Minimap", new Vector2(0, 0), new Vector2(14, 14), new Vector2(w + 28, h + 28), panel);
+        miniTop = 14f + h + 28f;
         var map = Spr(frame, "Map", art.minimap, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(w, h), Color.white);
         map.raycastTarget = true;
         miniMap = map.rectTransform;

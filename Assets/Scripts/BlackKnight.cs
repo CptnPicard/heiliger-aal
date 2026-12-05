@@ -38,7 +38,7 @@ public class BlackKnight : Unit
             case 2:
                 Drop(legL);
                 Drop(legR);
-                Agent.speed *= 0.5f;
+                Speed *= 0.5f;
                 bodyBaseY -= leglessDrop;
                 break;
         }

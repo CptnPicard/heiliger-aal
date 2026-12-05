@@ -26,6 +26,8 @@ public class Command
 //   more of the same, drag with a Mauer: a whole row of wall). Right click / Esc
 //   cancel. Left click on anything shows it in the info panel; on one of our
 //   buildings the card offers "Abreißen". Space: camera to the Haupthaus.
+//   1 / 2 (or the toggles above the minimap): the army gathers on the
+//   Sammelplatz in front of the Haupthaus / attacks the enemy Haupthaus.
 //   Esc pauses, any key starts, R restarts.
 public class InputRouter : MonoBehaviour
 {
@@ -114,7 +116,7 @@ public class InputRouter : MonoBehaviour
         if (loop.State != RunState.Running && mode != Mode.None) SetMode(Mode.None);
         if (loop.State != RunState.Running) SetHover(null);
         DrawIndicators(loop.State == RunState.Running || loop.State == RunState.Paused);
-        DrawBoard(loop.State == RunState.Running && mode == Mode.Place);
+        DrawBoard(loop.State == RunState.Running || loop.State == RunState.Paused, loop.State == RunState.Running && mode == Mode.Place);
     }
 
     // ------------------------------------------------------------------ selection
@@ -250,12 +252,26 @@ public class InputRouter : MonoBehaviour
             return;
         }
         if (kb.ctrlKey.isPressed || kb.leftMetaKey.isPressed || kb.rightMetaKey.isPressed) return;
+        if (kb.digit1Key.wasPressedThisFrame) { OrderArmy(Stance.Gather); return; }
+        if (kb.digit2Key.wasPressedThisFrame) { OrderArmy(Stance.Attack); return; }
         for (int s = 0; s < SlotKeys.Length; s++)
         {
             if (!kb[SlotKeys[s]].wasPressedThisFrame) continue;
             Run(Card[s]);
             return;
         }
+    }
+
+    // the two army toggles: "Sammeln" (1) and "Angriff!" (2)
+    public void OrderArmy(Stance s)
+    {
+        var army = Army.Instance;
+        var loop = GameLoop.Instance;
+        if (army == null || loop == null || loop.State != RunState.Running) return;
+        if (army.Of(Team.Ally) == s) { Sfx.Play("click", 0.4f, 0.05f); return; }
+        army.Set(Team.Ally, s);
+        Sfx.Play(s == Stance.Attack ? "horn" : "click", 0.7f, 0f);
+        Hud.Instance?.Notice(s == Stance.Attack ? "Angriff! Auf die Burg der Franzosen!" : "Sammeln vor der Burg!", s == Stance.Attack ? Palette.Enemy : Palette.Ally);
     }
 
     public void Run(Command c)
@@ -417,14 +433,18 @@ public class InputRouter : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ the chessboard
-    // Our half as a board of light and dark squares, shown while placing: taken
+    // The whole board in faint light and dark squares, always, with each side's
+    // Sammelplatz in its colour. While placing, our half shows up stronger: taken
     // squares are tinted red, the squares under the building green or red.
     Mesh board;
     GameObject boardGo;
     Color[] boardColors;
     Vector2Int[] boardCells;
 
-    void DrawBoard(bool show)
+    static readonly Color FaintDark = new Color(0.24f, 0.17f, 0.1f, 0.11f), FaintLight = new Color(1f, 0.97f, 0.88f, 0.13f);
+    static readonly Color PlaceDark = new Color(0.24f, 0.17f, 0.1f, 0.2f), PlaceLight = new Color(1f, 0.97f, 0.88f, 0.26f);
+
+    void DrawBoard(bool show, bool placing)
     {
         if (!show) { if (boardGo) boardGo.SetActive(false); return; }
         if (boardGo == null) MakeBoard();
@@ -435,14 +455,24 @@ public class InputRouter : MonoBehaviour
         {
             var c = boardCells[i];
             bool dark = ((c.x + c.y) & 1) == 0;
-            Color col = dark ? new Color(0.24f, 0.17f, 0.1f, 0.2f) : new Color(1f, 0.97f, 0.88f, 0.26f);
-            var occ = BuildGrid.At(c);
-            bool wallSlot = occ && occ.IsWall && occ.Team == Team.Ally && placeDef != null && (placeDef.kind == BuildingKind.Gate || placeDef.kind == BuildingKind.Tower) && placeDef.cells == 1;
-            if (BuildGrid.CastleYard(c) || (occ && !wallSlot) || (placeDef != null && placeDef.kind != BuildingKind.Mine && BuildGrid.VeinAt(c)))
-                col = new Color(0.7f, 0.22f, 0.15f, 0.22f);
-            else if (wallSlot) col = new Color(0.95f, 0.8f, 0.3f, 0.35f);
-            if (ghost && ghost.activeSelf && c.x >= ghostSpot.min.x && c.x < ghostSpot.min.x + n && c.y >= ghostSpot.min.y && c.y < ghostSpot.min.y + n)
-                col = ghostValid ? new Color(0.35f, 0.85f, 0.35f, 0.55f) : new Color(0.9f, 0.25f, 0.2f, 0.55f);
+            bool ours = placing && BuildGrid.InHalf(Team.Ally, c);
+            Color col = ours ? (dark ? PlaceDark : PlaceLight) : (dark ? FaintDark : FaintLight);
+            var rally = BuildGrid.RallyYardOf(c);
+            if (rally)
+            {
+                var team = rally.Health.team == Team.Ally ? Palette.Ally : Palette.Enemy;
+                col = Palette.WithAlpha(Color.Lerp(team, Color.white, dark ? 0f : 0.35f), ours ? 0.34f : 0.2f);
+            }
+            if (ours)
+            {
+                var occ = BuildGrid.At(c);
+                bool wallSlot = occ && occ.IsWall && occ.Team == Team.Ally && placeDef != null && (placeDef.kind == BuildingKind.Gate || placeDef.kind == BuildingKind.Tower) && placeDef.cells == 1;
+                if (BuildGrid.CastleYard(c) || (occ && !wallSlot) || (placeDef != null && placeDef.kind != BuildingKind.Mine && BuildGrid.VeinAt(c)))
+                    col = new Color(0.7f, 0.22f, 0.15f, 0.22f);
+                else if (wallSlot) col = new Color(0.95f, 0.8f, 0.3f, 0.35f);
+                if (ghost && ghost.activeSelf && c.x >= ghostSpot.min.x && c.x < ghostSpot.min.x + n && c.y >= ghostSpot.min.y && c.y < ghostSpot.min.y + n)
+                    col = ghostValid ? new Color(0.35f, 0.85f, 0.35f, 0.55f) : new Color(0.9f, 0.25f, 0.2f, 0.55f);
+            }
             for (int k = 0; k < 4; k++) boardColors[i * 4 + k] = col;
         }
         board.colors = boardColors;
@@ -455,8 +485,7 @@ public class InputRouter : MonoBehaviour
         for (int x = 0; x < BuildGrid.W; x++)
             for (int y = 0; y < BuildGrid.H; y++)
             {
-                var c = new Vector2Int(x, y);
-                if (BuildGrid.InHalf(Team.Ally, c)) cells.Add(c);
+                cells.Add(new Vector2Int(x, y));
             }
         boardCells = cells.ToArray();
         var verts = new Vector3[cells.Count * 4];
