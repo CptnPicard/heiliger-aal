@@ -2,6 +2,7 @@
 services:
   - type: web
     name: heiliger-aal
+    region: frankfurt
     runtime: python
     plan: free
     buildCommand: "echo nichts zu installieren"
