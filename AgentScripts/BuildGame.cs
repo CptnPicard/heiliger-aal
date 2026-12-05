@@ -12,7 +12,7 @@ using UnityEngine.Rendering.Universal;
 
 // Builds the whole "Heiliger Aal" scene (Assets/Scenes/Main.unity) from code:
 // light, post, cameras, an engraved meadow with a winding road, dense forest
-// (front rows can be chopped), flowers, cloud shadows, both Haupthäuser, gold
+// (front rows can be chopped), cloud shadows, both Haupthäuser, gold
 // veins, 9 building and 7 unit templates, the RTS camera, effects, HUD, NavMesh.
 // Everything visible is a paper cut-out painted by Assets/Editor/PaperArt.cs.
 // Re-runnable. Run: unity command script run --file AgentScripts/BuildGame.cs --entry BuildGame.All
@@ -182,6 +182,7 @@ public static class BuildGame
         AssetDatabase.CreateAsset(surface.navMeshData, navPath);
 
         EditorSceneManager.MarkSceneDirty(scene);
+        Brighten(templates, playerCastle.transform, enemyCastle.transform);
         EditorSceneManager.SaveScene(scene, ScenePath);
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         AssetDatabase.SaveAssets();
@@ -625,22 +626,6 @@ public static class BuildGame
             }
         }
 
-        // flowers and grass tufts in clusters, never on the path, plots or castles
-        var deco = new GameObject("Flowers").transform;
-        deco.SetParent(world, false);
-        var flowerKinds = new[] { PaperArt.Flowers(0), PaperArt.Flowers(1), PaperArt.Flowers(2) };
-        for (int c = 0; c < 170; c++)
-        {
-            float cx = R(-HX, HX), cz = R(-HZ + 2, HZ - 2);
-            var kind = flowerKinds[rng.Next(flowerKinds.Length)];
-            for (int i = 0; i < 3; i++)
-            {
-                float x = cx + R(-1.4f, 1.4f), z = cz + R(-1.4f, 1.4f);
-                if (Blocked(x, z)) continue;
-                Standee(deco, kind, new Vector3(x, 0, z), R(0.8f, 1.2f), rng.Next(2) == 0, shadows: false);
-            }
-        }
-
         // forest: dense mixed band north and south, and behind both castles
         var forest = new GameObject("Forest").transform;
         forest.SetParent(world, false);
@@ -713,6 +698,37 @@ public static class BuildGame
     }
 
     // ==================================================================== castles
+    // Units and buildings glow a little from inside, so they stand out bright
+    // against the duller meadow, road and forest (no extra marks needed).
+    const float Glow = 0.32f;
+    static void Brighten(params Transform[] roots)
+    {
+        var mats = new HashSet<Material>();
+        foreach (var root in roots)
+        {
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                if (!(r is ParticleSystemRenderer)) foreach (var m in r.sharedMaterials) if (m) mats.Add(m);
+            foreach (var t in root.GetComponentsInChildren<TeamTint>(true))
+            {
+                foreach (var m in new[] { t.allyMaterial, t.enemyMaterial, t.allyStone, t.enemyStone }) if (m) mats.Add(m);
+                if (t.allyCards != null) foreach (var m in t.allyCards) if (m) mats.Add(m);
+                if (t.enemyCards != null) foreach (var m in t.enemyCards) if (m) mats.Add(m);
+            }
+        }
+        foreach (var m in mats)
+        {
+            if (!m.HasProperty("_EmissionColor")) continue;
+            var tex = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : null;
+            var tint = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : Color.white;
+            m.SetTexture("_EmissionMap", tex);
+            m.SetColor("_EmissionColor", (tex ? Color.white : tint) * Glow);
+            m.EnableKeyword("_EMISSION");
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            EditorUtility.SetDirty(m);
+        }
+        AssetDatabase.SaveAssets();
+    }
+
     static Castle BuildCastle(Transform parent, Team team, Vector3 pos)
     {
         bool isAlly = team == Team.Ally;

@@ -163,6 +163,8 @@ public static class PaperArt
         m.shader = lit;
         m.SetTexture("_BaseMap", tex);
         m.SetColor("_BaseColor", Color.white);
+        m.DisableKeyword("_EMISSION"); // BuildGame lights up the units' and buildings' own
+        m.SetColor("_EmissionColor", Color.black);
         m.SetFloat("_Smoothness", 0.04f);
         m.SetFloat("_SpecularHighlights", 0f);
         m.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
@@ -1232,7 +1234,9 @@ public static class PaperArt
             {
                 var p = new Vector2(x, y);
                 float n = TileNoise(p, 64) * 0.6f + TileNoise(p, 16) * 0.4f;
-                var c = Color.Lerp(Grass * 0.9f, Grass * 1.06f, n);
+                // a little darker and duller than the cut-outs, so units and buildings stand out
+                var g = Color.Lerp(Grass, Color.gray * 0.9f, 0.3f) * 0.86f;
+                var c = Color.Lerp(g * 0.94f, g * 1.04f, n);
                 c = Color.Lerp(c, Hex("#B3BE78"), Mathf.Clamp01(TileNoise(p, 128) - 0.55f) * 1.2f);
                 c *= 0.95f + 0.05f * Hash(x * 7 % N, y * 13 % N);
                 rows[y * N + x] = c;
@@ -1258,7 +1262,7 @@ public static class PaperArt
                             float cov = Mathf.Clamp01(0.5f - d);
                             if (cov <= 0f) continue;
                             int ix = ((int)q.x % N + N) % N, iy = ((int)q.y % N + N) % N;
-                            rows[iy * N + ix] = Color.Lerp(rows[iy * N + ix], Ink, cov * 0.42f);
+                            rows[iy * N + ix] = Color.Lerp(rows[iy * N + ix], Ink, cov * 0.25f);
                         }
                 }
             }

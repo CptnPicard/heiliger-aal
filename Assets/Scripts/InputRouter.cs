@@ -454,7 +454,7 @@ public class InputRouter : MonoBehaviour
     Color[] boardColors;
     Vector2Int[] boardCells;
 
-    static readonly Color FaintDark = new Color(0.24f, 0.17f, 0.1f, 0.055f), FaintLight = new Color(1f, 0.97f, 0.88f, 0.065f);
+    static readonly Color FaintDark = new Color(0.24f, 0.17f, 0.1f, 0.035f), FaintLight = new Color(1f, 0.97f, 0.88f, 0.025f);
     static readonly Color PlaceDark = new Color(0.24f, 0.17f, 0.1f, 0.2f), PlaceLight = new Color(1f, 0.97f, 0.88f, 0.26f);
 
     void DrawBoard(bool show, bool placing)
