@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heiliger Aal</title>
+<link rel="icon" href="assets/icons/Building_Haupthaus.png">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three/three.module.min.js",
+  "three/addons/": "./vendor/three/addons/"
+} }
+</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="world"></div>
+
+<!-- the game's HUD -->
+<div id="hud" class="layer hidden">
+  <div id="res" class="tl panel">
+    <img src="assets/icons/Res_Gold.png" alt=""><span id="gold">0</span><span id="income"></span>
+    <img src="assets/icons/Res_Food.png" alt=""><span id="food">0/20</span>
+  </div>
+  <div id="troopsPanel" class="tc panel"><div id="troops"></div><div id="time"></div></div>
+  <div id="hint" class="tc"></div>
+  <div id="notice" class="tc ink-outline"></div>
+  <div id="dialog" class="bc ink-outline"></div>
+
+  <div id="minimapPanel" class="tr panel"><div id="minimap"><canvas width="660" height="226"></canvas></div></div>
+
+  <div id="army" class="bl panel">
+    <div class="row">
+      <button class="btn toggle stance ally" data-stance="gather"><span class="badge">1</span><img src="assets/icons/Cmd_Rally.png" alt="">Sammeln</button>
+      <button class="btn toggle stance enemy" data-stance="attack"><span class="badge">2</span><img src="assets/icons/Cmd_Attack.png" alt="">Angriff!</button>
+    </div>
+    <div class="row" id="forms"></div>
+  </div>
+
+  <div id="info" class="bc panel hidden">
+    <div class="portrait slot"><img alt=""></div>
+    <div id="infoName"></div><div id="infoSub"></div>
+    <div id="infoHpBar" class="bar"><i></i></div><div id="infoHp"></div>
+    <div id="infoStatus"></div>
+    <div id="infoProgress" class="bar hidden"><i style="filter: sepia(1) saturate(3)"></i></div>
+    <div id="infoQueue" class="slot hidden"><img alt=""></div>
+  </div>
+
+  <div id="tip" class="br panel hidden">
+    <div class="slot"><img alt=""></div>
+    <div id="tipName"></div><div id="tipCost"></div><div id="tipReason"></div><div id="tipBlurb"></div>
+  </div>
+  <div id="card" class="br panel"></div>
+</div>
+<div id="hitEdge"></div>
+
+<!-- title and lobby -->
+<div id="title" class="screen hidden">
+  <div id="titleBanner" class="tc banner">
+    <div id="titleName">Heiliger Aal</div>
+    <div id="titleSub">Holt euch den Aal!</div>
+  </div>
+  <div class="cc" style="width:1920px;height:1080px;pointer-events:none"><img id="eel" src="assets/ui/Titel_Aal.png" alt=""></div>
+  <div id="lobby" class="cc panel">
+    <h2>Zum Kampf</h2>
+    <div class="name"><label for="playerName">Dein Name</label><input id="playerName" maxlength="16" autocomplete="off"></div>
+    <div class="buttons">
+      <button id="hostBtn" class="btn tint-ally">Spiel eröffnen</button>
+      <button id="botBtn" class="btn tint-stone">Gegen Bots</button>
+    </div>
+    <div id="lobbyStatus"></div>
+    <h3>Offene Spiele</h3>
+    <div id="games"></div>
+    <div id="noGames">Noch hat niemand ein Spiel eröffnet</div>
+  </div>
+</div>
+
+<div id="pause" class="screen hidden">
+  <div class="dim"></div>
+  <div id="pausePanel" class="cc panel">
+    <h1>Pause</h1>
+    <div class="slider"><span>Musik</span><input id="volMusic" type="range" min="0" max="1" step="0.01"></div>
+    <div class="slider"><span>Effekte</span><input id="volSfx" type="range" min="0" max="1" step="0.01"></div>
+    <div class="slider"><span>Helligkeit</span><input id="brightness" type="range" min="-1" max="1" step="0.05"></div>
+    <button id="resumeBtn" class="btn tint-ally">Weiter (Esc)</button>
+    <button id="restartBtn" class="btn tint-stone">Neustart</button>
+    <button id="quitBtn" class="btn tint-enemy">Zum Titel</button>
+  </div>
+</div>
+
+<div id="endScreen" class="screen hidden">
+  <div class="dim" style="background: rgba(59,41,25,.5)"></div>
+  <div id="endSheet" class="cc banner">
+    <div id="endTitle"></div><div id="endSub"></div><div id="endStats"></div>
+    <button id="againBtn" class="btn tint-ally">Nochmal (R)</button>
+  </div>
+</div>
+<div id="flash"></div>
+<div id="loading">Heiliger Aal …</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

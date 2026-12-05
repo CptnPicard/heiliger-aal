@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<!-- Listen to the two pieces (reise / kampf) on their own. -->
+<html><body style="font:20px serif;padding:30px">
+<button id="r">Reise (Sammeln)</button> <button id="k">Kampf (Angriff!)</button> <button id="s">Stopp</button>
+<script type="module">
+import { MittelalterMusik } from '../src/audio/mittelalter.js';
+const musik = new MittelalterMusik();
+document.getElementById('r').onclick = () => musik.spiele('reise');
+document.getElementById('k').onclick = () => musik.spiele('kampf');
+document.getElementById('s').onclick = () => musik.stopp();
+</script></body></html>

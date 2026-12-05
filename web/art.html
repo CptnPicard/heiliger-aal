@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Malwerkstatt · Heiliger Aal</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { overflow: auto; height: auto; }
+  body { padding: 24px 32px; font-size: 20px; cursor: auto; }
+  h1 { color: var(--rubric); font-weight: normal; font-size: 56px; margin: 0; }
+  p { max-width: 900px; }
+  #bench { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin: 20px 0 40px; }
+  textarea { width: 100%; height: 360px; font: 14px/1.4 ui-monospace, Menlo, monospace; background: #fffaf0; border: 2px solid rgba(36,25,15,.3); padding: 10px; }
+  #out { background: #6f8a4f; min-height: 360px; display: flex; gap: 20px; align-items: center; justify-content: center; flex-wrap: wrap; padding: 10px; }
+  #out canvas, .pic canvas, .pic img { image-rendering: auto; max-width: 280px; max-height: 280px; }
+  .row { display: flex; gap: 10px; align-items: center; margin: 8px 0; }
+  button.plain, a.plain { font: inherit; font-size: 18px; padding: 4px 14px; background: #fffaf0; border: 2px solid rgba(36,25,15,.4); color: var(--ink); text-decoration: none; cursor: pointer; }
+  #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px; }
+  .card { background: rgba(255,255,255,.35); border: 1px solid rgba(36,25,15,.2); padding: 10px; }
+  .card h3 { margin: 0 0 6px; font-weight: normal; color: var(--rubric); }
+  .pics { display: flex; gap: 8px; background: #6f8a4f; padding: 6px; align-items: flex-end; min-height: 120px; }
+  .pic { display: flex; flex-direction: column; align-items: center; font-size: 13px; color: #f3ead3; }
+  .pic canvas, .pic img { max-width: 140px; max-height: 140px; }
+  .same { font-size: 15px; }
+  #err { color: var(--red); white-space: pre-wrap; font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>Malwerkstatt</h1>
+<p>Hier entstehen die Papierbilder des Spiels mit demselben Maler wie in Unity (Tusche-Umriss, Schraffur nach Schatten,
+blasse Farbe, weißer Scherenschnitt-Rand). Links ein Rezept schreiben, rechts sofort das Bild.
+„Speichern“ lädt die PNG herunter: nach <code>web/assets/paper/</code> legen. Feste Rezepte stehen in
+<code>src/art/recipes.js</code>; unten jedes davon neben dem Bild, das das Spiel gerade benutzt.</p>
+
+<div id="bench">
+  <div>
+    <div class="row">Name <input id="name" value="Esel" style="font-size:18px;width:200px"> <label><input id="team" type="checkbox" checked> Team-Bild (Blau/Rot)</label></div>
+    <textarea id="code" spellcheck="false">// w x h in cu (1/100 m), px pro Meter (Px.Unit = 150 für Einheiten, Px.House = 92 für Gebäude)
+// verfügbar: s.fill(form, farbe, schatten, winkel, abstand, umriss, rand), s.ink(form), s.inkWhere(maske, menge),
+// Formen circ, ell, box, cap, poly (Punkte als [x, y]); Farben C.White, C.Wood, ...; head(s, mitte, radius), pin(s, punkt)
+({ w: 110, h: 90, px: Px.Unit, paint: (s, team) => {
+  for (const x of [30, 46, 72, 86]) s.fill((p) => box(p, [x, 16], [4.5, 14]), C.StoneBlue, () => 0.45, 90);
+  s.fill((p) => ell(p, [56, 44], [38, 20]), C.StoneBlue, (p) => clamp01(dist(p, [50, 58]) / 44) * 0.7, 35);
+  s.fill((p) => ell(p, [56, 50], [20, 7]), team, () => 0.3, 0, 3.5, 2.2, 3);
+  s.fill((p) => ell(p, [94, 58], [13, 11]), C.StoneBlue, () => 0.3, 35);
+  for (const x of [88, 98]) s.fill((p) => ell(p, [x, 80], [3.5, 10]), C.StoneBlue, () => 0.35, 40);
+  s.fill((p) => circ(p, [96, 62], 4.5), C.White, () => 0.05, 0, 4, 2, 2);
+  s.ink((p) => circ(p, [97, 61], 1.8));
+  s.fill((p) => cap(p, [18, 50], [10, 30], 1.8), C.StoneBlue, () => 0.4, 0, 3, 1.6, 1);
+} })</textarea>
+    <div class="row"><button class="plain" id="paintBtn">Malen (Strg+Enter)</button> <span id="err"></span></div>
+  </div>
+  <div id="out"></div>
+</div>
+
+<h2 style="font-weight:normal;color:var(--rubric)">Rezepte</h2>
+<div id="list"></div>
+
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js" } }</script>
+<script type="module">
+import * as P from './src/art/painter.js';
+import { Recipes, head, pin } from './src/art/recipes.js';
+
+const { Sheet, paint, toCanvas, toPngBlob, Colors: C, Px } = P;
+const $ = (id) => document.getElementById(id);
+
+// paints a recipe: [[file name, image], ...]
+function run(name, r, teamOverride) {
+  const team = teamOverride ?? r.team;
+  if (!team) return [[name, paint(r.w, r.h, r.px, (s) => r.paint(s), r.border ?? 4)]];
+  return [['_Blue', C.TeamBlue], ['_Red', C.TeamRed]].map(([suffix, c]) => [name + suffix, paint(r.w, r.h, r.px, (s) => r.paint(s, c), r.border ?? 4)]);
+}
+
+function picture(file, img) {
+  const d = document.createElement('div');
+  d.className = 'pic';
+  const c = toCanvas(img);
+  d.append(c, `${file}.png · ${img.width}×${img.height}`);
+  const b = document.createElement('a');
+  b.className = 'plain'; b.textContent = 'Speichern'; b.href = '#';
+  b.onclick = async (e) => { e.preventDefault(); const url = URL.createObjectURL(await toPngBlob(img)); const a = document.createElement('a'); a.href = url; a.download = file + '.png'; a.click(); };
+  d.append(b);
+  return d;
+}
+
+// the workbench
+const scope = { ...P, C, Px, head, pin };
+function paintBench() {
+  $('err').textContent = '';
+  $('out').innerHTML = '';
+  try {
+    const recipe = new Function(...Object.keys(scope), 'return (' + $('code').value + '\n)')(...Object.values(scope));
+    for (const [file, img] of run($('name').value || 'Bild', recipe, $('team').checked)) $('out').append(picture(file, img));
+  } catch (e) { $('err').textContent = e.message; }
+}
+$('paintBtn').onclick = paintBench;
+$('code').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) paintBench(); });
+const saved = localStorage.getItem('bench.code');
+if (saved) $('code').value = saved;
+$('code').addEventListener('input', () => localStorage.setItem('bench.code', $('code').value));
+paintBench();
+
+// every recipe next to the picture the game uses now, and how many pixels differ
+async function compare(img, file) {
+  const ref = new Image();
+  const ok = await new Promise((res) => { ref.onload = () => res(true); ref.onerror = () => res(false); ref.src = `assets/paper/${file}.png`; });
+  if (!ok) return [null, 'neu'];
+  const c = document.createElement('canvas');
+  c.width = ref.width; c.height = ref.height;
+  const g = c.getContext('2d');
+  g.drawImage(ref, 0, 0);
+  if (ref.width !== img.width || ref.height !== img.height) return [ref, `Größe anders (${ref.width}×${ref.height})`];
+  const a = g.getImageData(0, 0, c.width, c.height).data, b = img.data;
+  let off = 0, n = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (a[i + 3] === 0 && b[i + 3] === 0) continue;
+    n++;
+    if (a[i + 3] !== b[i + 3] || Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 6) off++;
+  }
+  return [ref, `${(100 - off / Math.max(1, n) * 100).toFixed(1)} % gleich`];
+}
+
+const report = [];
+for (const [name, r] of Object.entries(Recipes)) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `<h3>${name}</h3><div class="pics"></div>`;
+  $('list').append(card);
+  for (const [file, img] of run(name, r)) {
+    const pics = card.querySelector('.pics');
+    pics.append(picture(file, img));
+    const [ref, same] = await compare(img, file);
+    if (ref) { const d = document.createElement('div'); d.className = 'pic'; ref.style.maxWidth = '140px'; d.append(ref, 'im Spiel'); pics.append(d); }
+    const s = document.createElement('div'); s.className = 'same'; s.textContent = same; card.append(s);
+    report.push(`${file}: ${same}`);
+    console.log('report', file, same);
+  }
+}
+document.body.dataset.report = report.join('\n');
+</script>
+</body>
+</html>

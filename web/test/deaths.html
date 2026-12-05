@@ -1,0 +1,17 @@
+<!DOCTYPE html><pre id="out">läuft …</pre><script type="module">
+// Where do units die? Histogram of death x positions per side (bot vs bot), and towers built.
+import { Sim } from '../src/sim/sim.js';
+import { Bot } from '../src/sim/bot.js';
+const sim = new Sim(), bots = [new Bot(sim, 0), new Bot(sim, 1)];
+const hist = [{}, {}], cx = sim.castles[1].x;
+for (let i = 0; i < 600 * 30 && !sim.over; i++) {
+  bots[0].update(1 / 30); bots[1].update(1 / 30); sim.step(1 / 30);
+  for (const e of sim.events) if (e.t === 'die' && e.team !== undefined && sim.castles.every((c) => c.id !== e.id)) {
+    const k = Math.round(e.x / 6) * 6; hist[e.team][k] = (hist[e.team][k] || 0) + 1;
+  }
+  sim.events.length = 0;
+}
+const fmt = (h) => Object.keys(h).map(Number).sort((a, b) => a - b).map((k) => `${k}:${h[k]}`).join(' ');
+const towers = [0, 1].map((t) => sim.buildings.filter((b) => b.team === t && b.def.kind === 'Tower').map((b) => b.x.toFixed(0)).join(','));
+document.getElementById('out').textContent = `castle x=±${cx}\nblue deaths by x: ${fmt(hist[0])}\nred deaths by x: ${fmt(hist[1])}\ntowers blue: ${towers[0]}\ntowers red: ${towers[1]}\ncastles ${sim.castles.map((c) => c.hp.toFixed(0))}`;
+</script>

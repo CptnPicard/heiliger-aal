@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!-- Bot against bot without drawing: plays battles and reports.
+     ?s=600 seconds per battle (default 900) · ?n=5 battles (default 1; with n>1 only the summary per battle)
+     ?p0=12,0,12 blue attacks with other wave sizes (first, growth, max) -->
+<html><body><pre id="out">läuft …</pre>
+<script type="module">
+import { Sim } from '../src/sim/sim.js';
+import { Bot } from '../src/sim/bot.js';
+const out = document.getElementById('out');
+const q = new URLSearchParams(location.search);
+const secs = +(q.get('s') || 900), runs = +(q.get('n') || 1);
+const lines = [], ends = [];
+try {
+  for (let r = 0; r < runs; r++) {
+    const sim = new Sim();
+    const bots = [new Bot(sim, 0), new Bot(sim, 1)];
+    // ?p0=firstWave,waveGrowth,maxWave: blue plays differently (a stand-in for a player)
+    if (q.get('p0')) [bots[0].firstWave, bots[0].waveGrowth, bots[0].maxWave] = q.get('p0').split(',').map(Number);
+    const t0 = performance.now();
+    let says = 0, firstHit = -1, peak = [0, 0];
+    for (let i = 0; i < secs * 30 && !sim.over; i++) {
+      bots[0].update(1 / 30); bots[1].update(1 / 30);
+      sim.step(1 / 30);
+      for (let t = 0; t < 2; t++) peak[t] = Math.max(peak[t], sim.unitCount(t));
+      if (firstHit < 0 && sim.castles.some((c) => c.hp < c.max)) firstHit = sim.time;
+      if (runs === 1 && i % (30 * 60) === 0) lines.push(`t=${sim.time.toFixed(0)} gold=${sim.gold} units=${sim.unitCount(0)}/${sim.unitCount(1)} bld=${sim.buildings.filter(b=>b.team===0).length}/${sim.buildings.filter(b=>b.team===1).length} castles=${sim.castles.map(c=>c.hp.toFixed(0))} mines=${[0,1].map(t=>sim.buildings.filter(b=>b.team===t&&b.def.kind==='Mine').length)} stance=${sim.army.stance}`);
+      says += sim.events.filter((e) => e.t === 'say').length;
+      sim.events.length = 0;
+    }
+    ends.push(sim.over ? sim.time : NaN);
+    lines.push(`end t=${sim.time.toFixed(0)} over=${sim.over} winner=${sim.winner} castles=${sim.castles.map(c=>c.hp.toFixed(0))} firstCastleHit=${firstHit.toFixed(0)} peakUnits=${peak} kills=${sim.kills} bubbles=${says} ms=${(performance.now()-t0).toFixed(0)}`);
+  }
+  if (runs > 1) {
+    const done = ends.filter((t) => t === t).sort((a, b) => a - b);
+    lines.push(`SUMMARY decided ${done.length}/${runs}, times(min)=${done.map((t) => (t / 60).toFixed(1)).join(',')}`);
+  }
+  out.textContent = lines.join('\n');
+} catch (e) { out.textContent = 'ERROR ' + e + '\n' + e.stack; }
+</script></body></html>

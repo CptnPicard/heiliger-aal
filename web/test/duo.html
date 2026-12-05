@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- Online in one window: left opens a game, right joins it (needs server/server.py).
+     After a while the guest (right) orders a Hasenbau: it should appear on both sides. -->
+<html><body style="margin:0;display:flex;height:100vh">
+<iframe id="h" src="../index.html?net=host&name=Arthur" style="flex:1;border:0"></iframe>
+<iframe id="g" style="flex:1;border:0;border-left:4px solid #24190f"></iframe>
+<script>
+const g = document.getElementById('g');
+setTimeout(() => { g.src = '../index.html?net=join&name=Lancelot'; }, 3000);
+setTimeout(() => {
+  const game = g.contentWindow.game, c = game.sim.castles[game.me];
+  game.command({ c: 'build', d: 1, x: c.x + (c.x > 0 ? -16 : 16), z: 12 });
+  game.command({ c: 'stance', s: 'attack' });
+}, 9000);
+</script>
+</body></html>
