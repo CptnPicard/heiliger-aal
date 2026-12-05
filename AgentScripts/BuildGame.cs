@@ -23,7 +23,7 @@ public static class BuildGame
     const string MeshDir = "Assets/Art/Meshes";
     const int UnitLayer = 2; // "Ignore Raycast": never blocks clicks or the NavMesh bake
     // the playable meadow: x in [-HX, HX], z in [-HZ, HZ]; forest beyond
-    const float HX = 75f, HZ = 32f, CastleX = 60f;
+    const float HX = 75f, HZ = 23f, CastleX = 60f;
     const float CamPitch = 50f;
 
     static System.Random rng;
@@ -104,12 +104,12 @@ public static class BuildGame
             else Object.DestroyImmediate(tr);
         }
 
-        // gold veins (point-symmetric): one by each Haupthaus, one further out by a
-        // grove on each side, two contested near the middle
+        // gold veins (point-symmetric), all round the middle between the two
+        // sides, off the road: whoever wants gold has to go out for it
         var veins = new GameObject("GoldDeposits").transform;
         veins.SetParent(gameplay, false);
         GoldDeposit firstVein = null;
-        foreach (var (pos, amount) in new[] { (new Vector3(-57f, 0f, 14f), 3000), (new Vector3(-34f, 0f, -21f), 2500), (new Vector3(-6f, 0f, 21f), 2000) })
+        foreach (var (pos, amount) in new[] { (new Vector3(-9f, 0f, 13.5f), 2500), (new Vector3(-15f, 0f, -10.5f), 2500), (new Vector3(-3f, 0f, -16.5f), 2000) })
         {
             var dv = BuildDeposit(veins, pos, amount);
             if (firstVein == null) firstVein = dv;
@@ -121,17 +121,17 @@ public static class BuildGame
 
         // ---- gameplay camera: follows a pivot the RtsCamera moves ----
         var pivot = new GameObject("CameraPivot");
-        pivot.transform.position = new Vector3(-CastleX + 8f, 0f, 2f);
+        pivot.transform.position = new Vector3(-CastleX + 22f, 0f, 2f);
         var gameCamGo = new GameObject("GameCam");
         gameCamGo.transform.rotation = Quaternion.Euler(CamPitch, 0f, 0f);
-        gameCamGo.transform.position = pivot.transform.position + Quaternion.Euler(CamPitch, 0f, 0f) * new Vector3(0, 0, -30f);
+        gameCamGo.transform.position = pivot.transform.position + Quaternion.Euler(CamPitch, 0f, 0f) * new Vector3(0, 0, -StartDistance);
         var gameCam = gameCamGo.AddComponent<CinemachineCamera>();
         gameCam.Follow = pivot.transform;
         gameCam.Lens.FieldOfView = 38f;
-        gameCam.Lens.FarClipPlane = 250f;
+        gameCam.Lens.FarClipPlane = 400f;
         gameCam.Priority = 10;
         var composer = gameCamGo.AddComponent<CinemachinePositionComposer>();
-        composer.CameraDistance = 30f;
+        composer.CameraDistance = StartDistance; // far out: the whole half at a glance; zoom in to look at units
         composer.Damping = new Vector3(0.12f, 0.12f, 0.12f);
         composer.TargetOffset = Vector3.zero;
         gameCamGo.AddComponent<CinemachineImpulseListener>();
@@ -455,8 +455,17 @@ public static class BuildGame
         var urp = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
         if (urp == null) throw new System.Exception("URP is not the active pipeline.");
         urp.supportsHDR = true;
-        urp.shadowDistance = 75f;
+        urp.shadowDistance = 150f; // the camera starts far out
         EditorUtility.SetDirty(urp);
+        // every quality level (the browser plays on the Mobile one) sees as far
+        foreach (var guid in AssetDatabase.FindAssets("t:UniversalRenderPipelineAsset", new[] { "Assets/Settings" }))
+        {
+            var a = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>(AssetDatabase.GUIDToAssetPath(guid));
+            if (a == null || a == urp) continue;
+            a.supportsHDR = true;
+            a.shadowDistance = 150f;
+            EditorUtility.SetDirty(a);
+        }
 
         // soft warm sun from the front left: the cut-outs cast their shadows behind them
         var sunGo = new GameObject("Sun");
@@ -476,8 +485,8 @@ public static class BuildGame
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Linear;
         RenderSettings.fogColor = PaperArt.PaperColor;
-        RenderSettings.fogStartDistance = 80f;
-        RenderSettings.fogEndDistance = 170f;
+        RenderSettings.fogStartDistance = 130f;
+        RenderSettings.fogEndDistance = 260f;
 
         var volGo = new GameObject("Global Volume");
         var vol = volGo.AddComponent<Volume>();
@@ -515,7 +524,7 @@ public static class BuildGame
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = PaperArt.PaperColor;
         cam.fieldOfView = 40f;
-        cam.farClipPlane = 250f;
+        cam.farClipPlane = 400f;
         camGo.AddComponent<AudioListener>();
         var data = camGo.AddComponent<UniversalAdditionalCameraData>();
         data.renderPostProcessing = true;
@@ -534,6 +543,8 @@ public static class BuildGame
     }
 
     // ==================================================================== world
+    const float StartDistance = 60f;
+
     static float LaneZ(float x) => 2.6f * Mathf.Sin(x * 0.05f + 0.4f);
     static float R(float a, float b) => Mathf.Lerp(a, b, (float)rng.NextDouble());
 
@@ -547,9 +558,11 @@ public static class BuildGame
         var ground = Prim(PrimitiveType.Cube, "Ground", world, new Vector3(0, -0.5f, 0), new Vector3(2 * HX + 60, 1, 2 * HZ + 60), Vector3.zero, grassMat, keepCollider: true);
         ground.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
 
-        // invisible bounds keep everyone on the meadow
+        // invisible bounds keep everyone on the meadow; north and south right
+        // on the chessboard's edge, or there'd be a way round every wall
+        const float edgeZ = BuildGrid.H * BuildGrid.Cell * 0.5f + 0.5f;
         foreach (var (pos, size) in new[] {
-            (new Vector3(0, 1.5f, HZ + 3.8f), new Vector3(2 * HX + 10, 3, 1)), (new Vector3(0, 1.5f, -HZ - 3.8f), new Vector3(2 * HX + 10, 3, 1)),
+            (new Vector3(0, 1.5f, edgeZ), new Vector3(2 * HX + 10, 3, 1)), (new Vector3(0, 1.5f, -edgeZ), new Vector3(2 * HX + 10, 3, 1)),
             (new Vector3(-HX - 3f, 1.5f, 0), new Vector3(1, 3, 2 * HZ + 10)), (new Vector3(HX + 3f, 1.5f, 0), new Vector3(1, 3, 2 * HZ + 10)) })
         {
             var b = new GameObject("Bound");
@@ -1256,6 +1269,52 @@ public static class BuildGame
         k.legL = legL;
         k.legR = legR;
         return k;
+    }
+
+    // A look-and-feel demo: the Schwarzer Ritter painted as before and as a
+    // pencil drawing (PaperArt.Pencil), side by side on paper, in a scene of
+    // its own (Assets/Scenes/BleistiftDemo.unity). Main.unity is reopened after.
+    public static string PencilDemo()
+    {
+        rng = new System.Random(11);
+        MakeAssets();
+        PaperArt.Begin();
+        EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+        Lighting();
+        RenderSettings.fog = false;
+        var floor = Prim(PrimitiveType.Cube, "Paper", null, new Vector3(0f, -0.5f, 0f), new Vector3(12f, 1f, 8f), Vector3.zero, plotStone);
+        floor.GetComponent<Renderer>().sharedMaterial = new Material(Shader.Find("Universal Render Pipeline/Lit")) { color = PaperArt.PaperColor };
+        var stage = new GameObject("Knights").transform;
+        var knights = new List<GameObject>();
+        foreach (var pencil in new[] { false, true })
+        {
+            PaperArt.Pencil = pencil;
+            var k = KnightTemplate(stage);
+            k.name = pencil ? "Ritter (Bleistift)" : "Ritter (Papier)";
+            k.transform.position = new Vector3(pencil ? 1.1f : -1.1f, 0f, 0f);
+            var tint = k.GetComponent<TeamTint>();
+            if (tint) tint.Apply(Team.Ally);
+            knights.Add(k.gameObject);
+        }
+        PaperArt.Pencil = false;
+        // nothing runs here: no game, just the pictures
+        foreach (var k in knights)
+        {
+            foreach (var mb in k.GetComponentsInChildren<MonoBehaviour>(true)) if (!(mb is TeamTint)) Object.DestroyImmediate(mb);
+            foreach (var ag in k.GetComponentsInChildren<NavMeshAgent>(true)) Object.DestroyImmediate(ag);
+        }
+        var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
+        var cam = camGo.AddComponent<Camera>();
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = PaperArt.PaperColor;
+        cam.fieldOfView = 30f;
+        camGo.AddComponent<UniversalAdditionalCameraData>();
+        camGo.transform.rotation = Quaternion.Euler(18f, 0f, 0f);
+        camGo.transform.position = new Vector3(0f, 0.75f, 0f) - camGo.transform.forward * 6.2f;
+        const string path = "Assets/Scenes/BleistiftDemo.unity";
+        EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), path);
+        EditorSceneManager.OpenScene(path);
+        return "built " + path;
     }
 
     static Unit RiderTemplate(Transform templates)

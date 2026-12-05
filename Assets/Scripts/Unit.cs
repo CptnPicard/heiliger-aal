@@ -172,8 +172,40 @@ public class Unit : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ update
+    // ------------------------------------------------------------------ puppet
+    // Online, on the guest's side, a unit only goes where the host says.
+    bool puppet;
+    Vector3 netPos;
+    float netYaw;
+
+    public void MakePuppet()
+    {
+        puppet = true;
+        Agent.enabled = false;
+        netPos = transform.position;
+        netYaw = transform.eulerAngles.y;
+    }
+
+    public void PuppetTo(Vector3 p, float yaw)
+    {
+        netPos = p;
+        netYaw = yaw;
+    }
+
+    void PuppetStep()
+    {
+        float dt = Time.deltaTime;
+        Vector3 from = transform.position;
+        Vector3 to = (netPos - from).sqrMagnitude > 64f ? netPos : Vector3.Lerp(from, netPos, 1f - Mathf.Exp(-dt * 10f));
+        transform.position = to;
+        transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, netYaw, 0f), 1f - Mathf.Exp(-dt * 10f));
+        float v = dt > 0f ? (to - from).Flat().magnitude / dt : 0f;
+        Animate(Mathf.Clamp01(v / Mathf.Max(0.5f, Speed)));
+    }
+
     protected virtual void Update()
     {
+        if (puppet) { PuppetStep(); return; }
         var loop = GameLoop.Instance;
         bool running = loop != null && loop.State == RunState.Running;
         if (!running || !Agent.isOnNavMesh || Health.IsDead || busy)
@@ -240,7 +272,10 @@ public class Unit : MonoBehaviour
     bool Blocked()
     {
         if (Agent.pathPending) return false;
-        bool partial = Agent.pathStatus != NavMeshPathStatus.PathComplete;
+        // a path to a building ends at its edge (the building is an obstacle):
+        // only blocked when it ends well short of it
+        bool partial = Agent.pathStatus != NavMeshPathStatus.PathComplete
+                       && (Agent.pathEndPosition - orderPoint).Flat().magnitude > 9f;
         bool stuck = Agent.hasPath && Agent.velocity.sqrMagnitude < 0.04f && Agent.remainingDistance < 1.5f
                      && (transform.position - orderPoint).Flat().magnitude > 4f;
         blockedFor = partial || stuck ? blockedFor + Time.deltaTime : 0f;
@@ -250,7 +285,10 @@ public class Unit : MonoBehaviour
     Health BlockingStructure()
     {
         blockedFor = 0f;
-        return Health.Nearest(transform.position, GameLoop.Opponent(Team), 14f, structures: true);
+        // what is in the way: a wall or gate, failing that whatever stands there
+        var team = GameLoop.Opponent(Team);
+        return Health.Nearest(transform.position, team, 14f, structures: true, barriers: true)
+            ?? Health.Nearest(transform.position, team, 14f, structures: true);
     }
 
     void Acquire()
@@ -261,14 +299,16 @@ public class Unit : MonoBehaviour
         target = PickTarget();
     }
 
-    // Nearest enemy unit within aggro range, else a structure in range.
+    // Nearest enemy unit within aggro range, else a building in range: towers,
+    // production and the Haupthaus. Walls and gates only when they block the
+    // way (UpdateOrder: Blocked); otherwise the unit walks round them.
     protected virtual Health PickTarget()
     {
         if (aggroRange <= 0f) return null;
         var enemyTeam = GameLoop.Opponent(Team);
         var t = Health.Nearest(transform.position, enemyTeam, aggroRange, structures: false);
         if (t != null) return t;
-        return Health.Nearest(transform.position, enemyTeam, aggroRange, structures: true);
+        return Health.Nearest(transform.position, enemyTeam, aggroRange, structures: true, barriers: false);
     }
 
     protected void Engage(Health t)

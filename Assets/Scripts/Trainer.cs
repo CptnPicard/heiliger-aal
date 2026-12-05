@@ -32,7 +32,7 @@ public class Trainer : MonoBehaviour
     void Update()
     {
         var loop = GameLoop.Instance;
-        if (loop == null || loop.State != RunState.Running || !Ready || Unit == null) return;
+        if (loop == null || loop.State != RunState.Running || !Ready || Unit == null || NetClient.Puppet) return;
         Blocked = loop.UnitCount(Team) >= loop.maxUnitsPerTeam;
         if (Blocked) return;
         time += Time.deltaTime;
@@ -40,6 +40,9 @@ public class Trainer : MonoBehaviour
         time = 0f;
         Spawn(Unit);
     }
+
+    // online, on the guest's side: as far as the host's
+    public void NetProgress(float p) => time = p * Interval;
 
     void Spawn(UnitDef def)
     {
@@ -56,6 +59,6 @@ public class Trainer : MonoBehaviour
         else u.March();
         Fx.Instance?.Dust(hit.position, 0.5f);
         if (building) building.DoorPop();
-        if (Team == Team.Ally) Sfx.PlayAt("blip", hit.position, 0.4f, 0.05f);
+        if (Team == Side.Me) Sfx.PlayAt("blip", hit.position, 0.4f, 0.05f);
     }
 }

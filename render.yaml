@@ -1,0 +1,14 @@
+# Render blueprint: one web service that serves the browser build
+# (server/public, made by Build > Web in Unity) and runs the lobby.
+services:
+  - type: web
+    name: heiliger-aal
+    runtime: python
+    plan: free
+    rootDir: server
+    buildCommand: "echo nichts zu installieren"
+    startCommand: python3 server.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"

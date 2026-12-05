@@ -25,7 +25,7 @@ public class Castle : MonoBehaviour
         {
             if (Time.time - lastShake < 0.4f) return;
             lastShake = Time.time;
-            if (Health.team == Team.Ally)
+            if (Health.team == Side.Me)
             {
                 Fx.Instance?.Shake(0.4f);
                 Hud.Instance?.FlashBaseHit();
@@ -50,7 +50,7 @@ public class Castle : MonoBehaviour
     void Guard()
     {
         var loop = GameLoop.Instance;
-        if (loop == null || loop.State != RunState.Running || Health.IsDead || archerPosts == null || archerPosts.Length == 0) return;
+        if (loop == null || loop.State != RunState.Running || Health.IsDead || archerPosts == null || archerPosts.Length == 0 || NetClient.Puppet) return;
         guardCooldown -= Time.deltaTime;
         if (guardCooldown > 0f) return;
         var target = Health.Nearest(transform.position, GameLoop.Opponent(Health.team), Health.radius + guardRange, structures: false);

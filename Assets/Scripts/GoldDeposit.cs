@@ -51,8 +51,8 @@ public class GoldDeposit : MonoBehaviour
             if (shards[i]) shards[i].localScale = shardScale[i] * Mathf.Lerp(0.25f, 1f, k);
         if (amount <= 0 && got > 0)
         {
-            var team = Mine ? Mine.Team : Team.Ally;
-            if (team == Team.Ally) Hud.Instance?.Notice("Die Goldmine ist erschöpft", Palette.Gold);
+            var team = Mine ? Mine.Team : Side.Me;
+            if (team == Side.Me) Hud.Instance?.Notice("Die Goldmine ist erschöpft", Palette.Gold);
             Fx.Instance?.Dust(transform.position, 1.5f);
         }
         return got;

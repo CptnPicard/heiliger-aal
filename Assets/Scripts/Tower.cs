@@ -54,7 +54,7 @@ public class Tower : MonoBehaviour
                 }
 
         var loop = GameLoop.Instance;
-        if (loop == null || loop.State != RunState.Running || Health.IsDead) return;
+        if (loop == null || loop.State != RunState.Running || Health.IsDead || NetClient.Puppet) return;
         if (building != null && !building.Ready) return;
         cooldown -= Time.deltaTime;
         if (cooldown > 0f) return;
@@ -82,7 +82,7 @@ public class Tower : MonoBehaviour
         Fx.Instance?.Shake(1.2f);
         Sfx.PlayAt("collapse", transform.position, 0.9f, 0f);
         Hud.Instance?.Notice(Health.team == Team.Enemy ? "Ein Turm der Franzosen ist gefallen!" : "Ein Turm der Engländer ist gefallen!",
-            Health.team == Team.Enemy ? Palette.Gold : Palette.Enemy);
+            Health.team == Side.Foe ? Palette.Gold : Palette.Enemy);
         var obstacle = GetComponent<NavMeshObstacle>();
         if (!visual) { if (obstacle) obstacle.enabled = false; yield break; }
         Vector3 p0 = visual.localPosition;

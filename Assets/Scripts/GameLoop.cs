@@ -40,6 +40,16 @@ public class BuildingDef
     public int cells = 2;
 }
 
+// Which side this player is on. The English (Team.Ally) always hold the left
+// castle, in blue, the French (Team.Enemy) the right one, in red; who is who
+// is drawn by lot at the start (online by the server, against the bot here).
+public static class Side
+{
+    public static Team Me = Team.Ally;
+    public static Team Foe => GameLoop.Opponent(Me);
+    public static string Name(Team t) => t == Team.Ally ? "Engländer" : "Franzosen";
+}
+
 // The one owner of run state and of both teams' stock of gold and wood.
 // Goal: destroy the enemy Haupthaus. Shell, audio, AI and save hang off its events.
 public class GameLoop : MonoBehaviour
@@ -97,8 +107,8 @@ public class GameLoop : MonoBehaviour
 
     void Start()
     {
-        playerCastle.Health.Died += _ => Lose();
-        enemyCastle.Health.Died += _ => Win();
+        playerCastle.Health.Died += _ => { if (Side.Me == Team.Ally) Lose(); else Win(); };
+        enemyCastle.Health.Died += _ => { if (Side.Me == Team.Enemy) Lose(); else Win(); };
         StateChanged?.Invoke(State);
     }
 
@@ -106,6 +116,7 @@ public class GameLoop : MonoBehaviour
     {
         if (State != RunState.Running) return;
         RunTime += Time.deltaTime;
+        if (NetClient.Puppet) return; // the host pays out and sends us our gold
         incomeTimer += Time.deltaTime;
         if (incomeTimer < incomeInterval) return;
         incomeTimer -= incomeInterval;
@@ -124,7 +135,7 @@ public class GameLoop : MonoBehaviour
             if (!mine.IsMine || mine.Team != t || !mine.Ready || mine.Health.IsDead) continue;
             int got = mine.Deposit && !mine.Deposit.Empty ? mine.Deposit.Take(mineIncome * 2) : mineIncome;
             sum += got;
-            if (got > 0 && t == Team.Ally) Hud.Instance?.FloatText(mine.transform.position + Vector3.up * 2.5f, "+" + got, Palette.Gold);
+            if (got > 0 && t == Side.Me) Hud.Instance?.FloatText(mine.transform.position + Vector3.up * 2.5f, "+" + got, Palette.Gold);
         }
         gold[(int)t] += sum;
     }
@@ -151,7 +162,7 @@ public class GameLoop : MonoBehaviour
 
     public void OnUnitKilled(Unit u)
     {
-        if (u.Team == Team.Enemy) Kills++;
+        if (u.Team == Side.Foe) Kills++;
     }
 
     // ---- Economy ----
@@ -166,6 +177,13 @@ public class GameLoop : MonoBehaviour
         gold[(int)t] -= g;
         wood[(int)t] -= w;
         return true;
+    }
+
+    // the stock as the host has it (online, on the guest's side)
+    public void SetStock(Team t, int g, int w)
+    {
+        gold[(int)t] = g;
+        wood[(int)t] = w;
     }
 
     public void Add(Team t, int g, int w)
@@ -184,7 +202,7 @@ public class GameLoop : MonoBehaviour
 
     public void OnBuilt(Team t)
     {
-        if (t == Team.Ally) BuildingsBuilt++;
+        if (t == Side.Me) BuildingsBuilt++;
     }
 
     // ---- Transitions ----
@@ -192,11 +210,16 @@ public class GameLoop : MonoBehaviour
     {
         if (State != RunState.Ready) return;
         Set(RunState.Running);
+        if (EnemyAI.Instance) EnemyAI.Instance.team = Side.Foe;
+        NetGame.Begin(NetClient.Mode);
+        var home = CastleOf(Side.Me);
+        if (home) RtsCamera.Instance?.JumpTo(home.transform.position + new Vector3(BuildGrid.Ahead(home.transform.position) * 22f, 0f, 4f));
         Hud.Instance?.PlayOpeningDialog();
     }
 
     public void TogglePause()
     {
+        if (NetClient.Online) return; // the other player's battle can't wait
         if (State == RunState.Running)
         {
             stateBeforePause = State;
@@ -220,8 +243,10 @@ public class GameLoop : MonoBehaviour
         if (State == RunState.Running) Set(RunState.Lost);
     }
 
+    // back to the title and lobby (online: leaves the match)
     public void Restart()
     {
+        NetClient.Instance.Leave();
         Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }

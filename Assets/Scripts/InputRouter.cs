@@ -86,13 +86,7 @@ public class InputRouter : MonoBehaviour
         switch (loop.State)
         {
             case RunState.Ready:
-                if ((kb != null && kb.anyKey.wasPressedThisFrame) ||
-                    (mouse != null && (mouse.leftButton.wasPressedThisFrame || mouse.rightButton.wasPressedThisFrame)))
-                {
-                    Sfx.Play("click", 0.6f, 0f);
-                    loop.StartRun();
-                }
-                break;
+                break; // the lobby on the title screen starts the game
             case RunState.Running:
                 if (Focus != null && (Focus.IsDead || !Focus.isActiveAndEnabled)) Focus = null;
                 if (kb != null && kb.escapeKey.wasPressedThisFrame)
@@ -248,8 +242,8 @@ public class InputRouter : MonoBehaviour
         if (kb == null) return;
         if (kb.spaceKey.wasPressedThisFrame)
         {
-            var castle = GameLoop.Instance.CastleOf(Team.Ally);
-            if (castle) RtsCamera.Instance?.JumpTo(castle.transform.position + new Vector3(10f, 0f, 0f));
+            var castle = GameLoop.Instance.CastleOf(Side.Me);
+            if (castle) RtsCamera.Instance?.JumpTo(castle.transform.position + new Vector3(BuildGrid.Ahead(castle.transform.position) * 10f, 0f, 0f));
             return;
         }
         if (kb.ctrlKey.isPressed || kb.leftMetaKey.isPressed || kb.rightMetaKey.isPressed) return;
@@ -272,10 +266,12 @@ public class InputRouter : MonoBehaviour
         var army = Army.Instance;
         var loop = GameLoop.Instance;
         if (army == null || loop == null || loop.State != RunState.Running) return;
-        if (army.Of(Team.Ally) == s) { Sfx.Play("click", 0.4f, 0.05f); return; }
-        army.Set(Team.Ally, s);
+        if (army.Of(Side.Me) == s) { Sfx.Play("click", 0.4f, 0.05f); return; }
+        if (NetClient.Puppet) NetGame.Instance?.Order(s);
+        else army.Set(Side.Me, s);
         Sfx.Play(s == Stance.Attack ? "horn" : "click", 0.7f, 0f);
-        Hud.Instance?.Notice(s == Stance.Attack ? "Angriff! Auf die Burg der Franzosen!" : "Sammeln vor der Burg!", s == Stance.Attack ? Palette.Enemy : Palette.Ally);
+        string foe = NetClient.Online ? "von " + NetClient.FoeName : "der " + Side.Name(Side.Foe);
+        Hud.Instance?.Notice(s == Stance.Attack ? $"Angriff! Auf die Burg {foe}!" : "Sammeln vor der Burg!", s == Stance.Attack ? Palette.Enemy : Palette.Ally);
     }
 
     // the formation on the Sammelplatz: Speerspitze (3), Reihen (4), Chaos (5)
@@ -285,7 +281,8 @@ public class InputRouter : MonoBehaviour
         var loop = GameLoop.Instance;
         if (army == null || loop == null || loop.State != RunState.Running) return;
         Sfx.Play("click", 0.6f, 0.05f);
-        army.SetFormation(Team.Ally, f);
+        if (NetClient.Puppet) NetGame.Instance?.Order(f);
+        else army.SetFormation(Side.Me, f);
     }
 
     public void Run(Command c)
@@ -333,16 +330,16 @@ public class InputRouter : MonoBehaviour
             {
                 var def = loop.buildings[i];
                 var c = Cmd(i, def.name, def.blurb, def.iconColor, () => BeginPlace(def), def.gold, def.wood,
-                    loop.Shortfall(Team.Ally, def.gold, def.wood), def.icon);
+                    loop.Shortfall(Side.Me, def.gold, def.wood), def.icon);
                 c.active = mode == Mode.Place && placeDef == def;
                 Card[i] = c;
             }
-        var b = Focus && Focus.team == Team.Ally ? Focus.GetComponent<Building>() : null;
+        var b = Focus && Focus.team == Side.Me ? Focus.GetComponent<Building>() : null;
         if (b != null && b.Def != null)
         {
             int back = Mathf.RoundToInt(b.Def.gold * (b.UnderConstruction ? 0.75f : 0.5f));
             Card[11] = Cmd(11, b.UnderConstruction ? "Bau abbrechen" : "Abreißen", $"{b.Def.name} abreißen. {back} Gold kommen zurück.", Palette.Enemy,
-                () => { b.Demolish(); Focus = null; }, sprite: ArtOr(a => a.cancel));
+                () => { if (NetClient.Puppet) NetGame.Instance?.Demolish(b); else b.Demolish(); Focus = null; }, sprite: ArtOr(a => a.cancel));
         }
     }
 
@@ -405,7 +402,7 @@ public class InputRouter : MonoBehaviour
         if (ghost == null || placeDef == null) return;
         if (!Ground(mp, out var p) || overUI) { ghost.SetActive(false); ghostValid = false; return; }
         ghost.SetActive(true);
-        ghostValid = Placement.Check(placeDef, Team.Ally, p, out ghostSpot, out _);
+        ghostValid = Placement.Check(placeDef, Side.Me, p, out ghostSpot, out _);
         if (!ghostValid)
         {
             // still show where it would sit
@@ -424,14 +421,14 @@ public class InputRouter : MonoBehaviour
     {
         var loop = GameLoop.Instance;
         if (placeDef == null || !Ground(mp, out var p)) return;
-        if (!Placement.Check(placeDef, Team.Ally, p, out var spot, out var reason))
+        if (!Placement.Check(placeDef, Side.Me, p, out var spot, out var reason))
         {
             if (quiet) return;
             Sfx.Play("deny", 0.6f, 0f);
             Hud.Instance?.Notice(reason, Palette.Enemy);
             return;
         }
-        string why = loop.Shortfall(Team.Ally, placeDef.gold, placeDef.wood);
+        string why = loop.Shortfall(Side.Me, placeDef.gold, placeDef.wood);
         if (why != null)
         {
             Sfx.Play("deny", 0.6f, 0f);
@@ -439,7 +436,8 @@ public class InputRouter : MonoBehaviour
             SetMode(Mode.None);
             return;
         }
-        if (Building.Construct(placeDef, Team.Ally, spot) == null) return;
+        if (NetClient.Puppet) NetGame.Instance?.Build(placeDef, spot.center); // the host builds it, we see it a moment later
+        else if (Building.Construct(placeDef, Side.Me, spot) == null) return;
         lastPainted = spot.min;
         if (!quiet) Fx.Instance?.MarkClick(spot.center);
         Sfx.Play("build", quiet ? 0.25f : 0.4f, 0.05f);
@@ -456,7 +454,7 @@ public class InputRouter : MonoBehaviour
     Color[] boardColors;
     Vector2Int[] boardCells;
 
-    static readonly Color FaintDark = new Color(0.24f, 0.17f, 0.1f, 0.11f), FaintLight = new Color(1f, 0.97f, 0.88f, 0.13f);
+    static readonly Color FaintDark = new Color(0.24f, 0.17f, 0.1f, 0.055f), FaintLight = new Color(1f, 0.97f, 0.88f, 0.065f);
     static readonly Color PlaceDark = new Color(0.24f, 0.17f, 0.1f, 0.2f), PlaceLight = new Color(1f, 0.97f, 0.88f, 0.26f);
 
     void DrawBoard(bool show, bool placing)
@@ -470,14 +468,14 @@ public class InputRouter : MonoBehaviour
         {
             var c = boardCells[i];
             bool dark = ((c.x + c.y) & 1) == 0;
-            bool ours = placing && BuildGrid.InHalf(Team.Ally, c);
+            bool ours = placing && BuildGrid.InHalf(Side.Me, c);
             Color col = ours ? (dark ? PlaceDark : PlaceLight) : (dark ? FaintDark : FaintLight);
             if (ours && BuildGrid.RallyYard(c))
                 col = Palette.WithAlpha(Color.Lerp(Palette.Ally, Color.white, dark ? 0f : 0.35f), 0.34f);
             if (ours)
             {
                 var occ = BuildGrid.At(c);
-                bool wallSlot = occ && occ.IsWall && occ.Team == Team.Ally && placeDef != null && (placeDef.kind == BuildingKind.Gate || placeDef.kind == BuildingKind.Tower) && placeDef.cells == 1;
+                bool wallSlot = occ && occ.IsWall && occ.Team == Side.Me && placeDef != null && (placeDef.kind == BuildingKind.Gate || placeDef.kind == BuildingKind.Tower) && placeDef.cells == 1;
                 if (BuildGrid.CastleYard(c) || (occ && !wallSlot) || (placeDef != null && placeDef.kind != BuildingKind.Mine && BuildGrid.VeinAt(c)))
                     col = new Color(0.7f, 0.22f, 0.15f, 0.22f);
                 else if (wallSlot) col = new Color(0.95f, 0.8f, 0.3f, 0.35f);
@@ -582,7 +580,7 @@ public class InputRouter : MonoBehaviour
         if (show)
         {
             if (Focus)
-                Ring(Focus.transform.position, Focus.radius + (Focus.isStructure ? 0.4f : 0.3f), Focus.team == Team.Ally ? SelGreen : Palette.WithAlpha(Palette.Enemy, 0.95f));
+                Ring(Focus.transform.position, Focus.radius + (Focus.isStructure ? 0.4f : 0.3f), Focus.team == Side.Me ? SelGreen : Palette.WithAlpha(Palette.Enemy, 0.95f));
             if (Deposit)
                 Ring(Deposit.transform.position, 2.2f, Palette.WithAlpha(Palette.Gold, 0.95f));
         }

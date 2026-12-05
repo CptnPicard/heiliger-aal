@@ -73,7 +73,7 @@ public class EnemyAI : MonoBehaviour
             if (n < Mathf.Min(maxWave, firstWave + wave * waveGrowth)) return;
             wave++;
             army.Set(team, Stance.Attack);
-            Hud.Instance?.Notice("Die Franzosen greifen an!", Palette.Enemy);
+            Hud.Instance?.Notice($"Die {Side.Name(team)} greifen an!", Palette.Enemy);
         }
         else if (n <= regroupAt)
         {

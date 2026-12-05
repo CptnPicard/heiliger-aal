@@ -6,8 +6,8 @@ using UnityEngine;
 public static class BuildGrid
 {
     public const float Cell = 3f;
-    public const int W = 50, H = 21;
-    public static readonly Vector2 Origin = new Vector2(-75f, -31.5f); // world x, z of cell (0, 0)'s corner
+    public const int W = 50, H = 15;
+    public static readonly Vector2 Origin = new Vector2(-75f, -22.5f); // world x, z of cell (0, 0)'s corner
 
     static readonly Building[,] occupant = new Building[W, H];
 

@@ -25,7 +25,7 @@ public class Gate : MonoBehaviour
             Vector3 d = (u.transform.position - c).Flat();
             float dist = d.magnitude;
             if (u.Team == team) { if (dist < 3.2f) friend = true; continue; }
-            if (dist >= holdRadius) continue;
+            if (dist >= holdRadius || NetClient.Puppet) continue;
             // an enemy at the threshold: back out, and the gate is now its target
             if (d.sqrMagnitude < 0.01f) d = -transform.forward;
             if (u.Agent && u.Agent.isOnNavMesh) u.Agent.Move(d.normalized * (holdRadius - dist));

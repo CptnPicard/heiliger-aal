@@ -44,6 +44,12 @@ public class Building : MonoBehaviour
     {
         var loop = GameLoop.Instance;
         if (loop == null || !loop.TrySpend(team, def.gold, def.wood)) return null;
+        return Spawn(def, team, spot);
+    }
+
+    // A site, already paid for (online, the guest's copy of the host's).
+    public static Building Spawn(BuildingDef def, Team team, Placement.Spot spot)
+    {
         if (spot.replaces)
         {
             BuildGrid.Release(spot.replaces);
@@ -66,7 +72,16 @@ public class Building : MonoBehaviour
 
     void Update()
     {
-        if (UnderConstruction && GameLoop.Instance && GameLoop.Instance.State == RunState.Running) Work(Time.deltaTime);
+        if (UnderConstruction && !NetClient.Puppet && GameLoop.Instance && GameLoop.Instance.State == RunState.Running) Work(Time.deltaTime);
+    }
+
+    // online, on the guest's side: as far as the host has it
+    public void NetProgress(float p)
+    {
+        if (!UnderConstruction || Health.IsDead || p <= Progress) return;
+        Progress = Mathf.Min(1f, p);
+        ApplyVisual();
+        if (Progress >= 1f) Complete();
     }
 
     // Torn down by its owner: half the price back (three quarters while still a site).
@@ -118,9 +133,9 @@ public class Building : MonoBehaviour
         ApplyVisual();
         Fx.Instance?.Burst(transform.position + Vector3.up * 2f, Palette.TeamColor(Team), 18, 4f);
         Fx.Instance?.GoldRing(transform.position);
-        Sfx.PlayAt("fanfare", transform.position, Team == Team.Ally ? 0.35f : 0.15f, 0f);
+        Sfx.PlayAt("fanfare", transform.position, Team == Side.Me ? 0.35f : 0.15f, 0f);
         GameLoop.Instance?.OnBuilt(Team);
-        if (Team == Team.Ally && Def.kind != BuildingKind.Wall) Hud.Instance?.Notice($"{Def.name} ist fertig", Palette.Gold);
+        if (Team == Side.Me && Def.kind != BuildingKind.Wall) Hud.Instance?.Notice($"{Def.name} ist fertig", Palette.Gold);
         StartCoroutine(Pop());
     }
 
@@ -146,7 +161,7 @@ public class Building : MonoBehaviour
         float r = Health.radius + 0.6f;
         foreach (var u in Unit.All)
         {
-            if (!u || u.Health.IsDead) continue;
+            if (!u || u.Health.IsDead || !u.Agent.enabled) continue;
             Vector3 d = (u.transform.position - transform.position).Flat();
             if (d.magnitude >= r) continue;
             if (d.sqrMagnitude < 0.01f) d = Vector3.forward;

@@ -18,7 +18,9 @@ public enum Formation { Spearhead, Rows, Chaos }
 //   everybody goes for the nearest of them, at full speed. Then it sets off on
 //   the enemy Haupthaus together, at the pace of the slowest, and fights
 //   whatever stands in the way.
-// New units join whatever their side is doing. Sits next to the GameLoop.
+// New units join whatever their side is doing. Units once sent off to attack
+// stay on the attack when the order goes back to Sammeln: only those still at
+// home (and new ones) gather. Sits next to the GameLoop.
 public class Army : MonoBehaviour
 {
     public static Army Instance { get; private set; }
@@ -52,6 +54,13 @@ public class Army : MonoBehaviour
         if (stance[(int)t] == Stance.Gather) Muster(t, recall: false);
     }
 
+    // online, on the guest's side: only what the host says the orders are
+    public void Show(Team t, Stance s, Formation f)
+    {
+        stance[(int)t] = s;
+        formation[(int)t] = f;
+    }
+
     // the walking speed of an army on the march: its slowest marcher's
     public float Pace(Team t) => pace[(int)t];
 
@@ -81,13 +90,13 @@ public class Army : MonoBehaviour
     void Update()
     {
         var loop = GameLoop.Instance;
-        if (loop == null || loop.State != RunState.Running) return;
+        if (loop == null || loop.State != RunState.Running || NetClient.Puppet) return;
         tick -= Time.deltaTime;
         if (tick > 0f) return;
         tick = 0.4f;
         for (int t = 0; t < 2; t++)
         {
-            if (stance[t] == Stance.Gather) Muster((Team)t, recall: false);
+            if (stance[t] == Stance.Gather) { Muster((Team)t, recall: false); Pace(t); }
             else Advance(t);
         }
     }
@@ -168,7 +177,7 @@ public class Army : MonoBehaviour
         if (castle == null) return;
         ranks.Clear();
         foreach (var u in Unit.All)
-            if (u && u.Team == t && !u.Health.IsDead) ranks.Add(u);
+            if (u && u.Team == t && !u.Health.IsDead && !u.Marching) ranks.Add(u); // the ones out attacking stay out
         ranks.Sort((a, b) =>
         {
             int r = Rank(a).CompareTo(Rank(b));
@@ -186,7 +195,7 @@ public class Army : MonoBehaviour
             bool there = (u.transform.position - slot).Flat().magnitude < 1.2f;
             bool free = u.Order == OrderType.Idle && u.Target == null;
             // Move: still on its way to an old place (the formation changed)
-            if (recall || u.Marching || (free && !there) || u.Order == OrderType.AttackMove || u.Order == OrderType.Move)
+            if (recall || (free && !there) || u.Order == OrderType.AttackMove || u.Order == OrderType.Move)
                 u.Rally(slot);
             else if (free && there && u.Agent.velocity.sqrMagnitude < 0.05f)
                 u.FaceTo(formation[(int)t] == Formation.Chaos ? Quaternion.Euler(0f, (Noise(Joined(u), 3) - 0.5f) * 220f, 0f) * front : front);

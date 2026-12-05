@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, user-scalable=no">
+  <title>Heiliger Aal</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #F3EAD3; }
+    #unity-canvas { display: block; width: 100vw; height: 100vh; background: #F3EAD3; outline: none; }
+    #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 40vw; max-width: 480px;
+               font: 22px Georgia, serif; color: #24190F; text-align: center; }
+    #bar { margin-top: 14px; height: 10px; border: 2px solid #24190F; }
+    #fill { height: 100%; width: 0; background: #C9A24B; }
+  </style>
+</head>
+<body>
+  <canvas id="unity-canvas" tabindex="-1"></canvas>
+  <div id="loading">Heiliger Aal wird geladen …<div id="bar"><div id="fill"></div></div></div>
+  <script>
+    var canvas = document.getElementById("unity-canvas");
+    var config = {
+      arguments: [],
+      dataUrl: "Build/public.data.unityweb",
+      frameworkUrl: "Build/public.framework.js.unityweb",
+      codeUrl: "Build/public.wasm.unityweb",
+      streamingAssetsUrl: "StreamingAssets",
+      companyName: "DefaultCompany",
+      productName: "Heiliger Aal",
+      productVersion: "0.1.0",
+      matchWebGLToCanvasSize: true,
+      devicePixelRatio: window.devicePixelRatio || 1,
+    };
+    // keep the browser from scrolling or opening menus on the game's keys and clicks
+    canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    window.addEventListener("keydown", function (e) {
+      if ([" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Tab"].indexOf(e.key) >= 0) e.preventDefault();
+    });
+    var script = document.createElement("script");
+    script.src = "Build/public.loader.js";
+    script.onload = function () {
+      createUnityInstance(canvas, config, function (p) {
+        document.getElementById("fill").style.width = (100 * p) + "%";
+      }).then(function () {
+        document.getElementById("loading").remove();
+        canvas.focus();
+      }).catch(function (message) { alert(message); });
+    };
+    document.body.appendChild(script);
+  </script>
+</body>
+</html>

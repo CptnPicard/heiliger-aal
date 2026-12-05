@@ -92,8 +92,16 @@ public static class PaperArt
     }
 
     // ================================================================= assets
+    // Pencil: paint everything as a pencil drawing on white paper instead of
+    // inked and colored cut-outs (graphite hatching for color, sketchy outlines).
+    // The pictures are saved next to the colored ones, as "<name>_Bleistift".
+    public static bool Pencil;
+    static readonly Color Graphite = Hex("#3B3B40");
+    static readonly Color PencilPaper = Hex("#FAF8F2");
+
     public static PaperSprite Paint(string name, float wCu, float hCu, float pxPerUnit, Action<Sheet> paint, int border = 4)
     {
+        if (Pencil) name += "_Bleistift";
         if (cache.TryGetValue(name, out var cached)) return cached;
         var s = new Sheet(wCu, hCu, pxPerUnit / 100f);
         paint(s);
@@ -1369,6 +1377,7 @@ public static class PaperArt
         // plus darker towards the edge) over a pale wash of `tint`.
         public void Fill(Func<Vector2, float> sdf, Color tint, Func<Vector2, float> shade, float angle = 45f, float spacing = 4.5f, float outline = 2.6f, float edge = 8f)
         {
+            if (PaperArt.Pencil) { PencilFill(sdf, tint, shade, angle, spacing, outline, edge); return; }
             var d1 = new Vector2(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad));
             var d2 = new Vector2(Mathf.Cos((angle + 72f) * Mathf.Deg2Rad), Mathf.Sin((angle + 72f) * Mathf.Deg2Rad));
             Each(sdf, 1f, (x, y, p, d) =>
@@ -1388,14 +1397,59 @@ public static class PaperArt
             });
         }
 
+        // The same shape drawn in pencil: white paper, graphite hatching whose
+        // density follows how dark the color is plus the shade, a second
+        // direction for the darkest parts, a sketchy doubled outline, grain.
+        void PencilFill(Func<Vector2, float> sdf, Color tint, Func<Vector2, float> shade, float angle, float spacing, float outline, float edge)
+        {
+            float dark = 1f - (tint.r * 0.299f + tint.g * 0.587f + tint.b * 0.114f);
+            float gap = Mathf.Max(2.6f, spacing * 0.8f);
+            var d1 = new Vector2(Mathf.Cos(angle * Mathf.Deg2Rad), Mathf.Sin(angle * Mathf.Deg2Rad));
+            var d2 = new Vector2(Mathf.Cos((angle + 62f) * Mathf.Deg2Rad), Mathf.Sin((angle + 62f) * Mathf.Deg2Rad));
+            var jitter = new Vector2(1.3f, -0.9f); // the second, slightly missed outline
+            Each(sdf, 2f, (x, y, p, d) =>
+            {
+                var q = new Vector2(x + 0.5f, y + 0.5f);
+                float a = Mathf.Clamp01(0.5f - d);
+                float s = Mathf.Clamp01(dark * 0.95f + shade(p) * 0.5f + (edge > 0 ? Mathf.Clamp01(1f + d / edge) * 0.2f : 0f));
+                float wob = Mathf.Sin(q.x * 0.07f + q.y * 0.05f) * 1.4f + (Noise(q * 0.08f) - 0.5f) * 2f;
+                // strokes: lines along d1, broken where the pencil lifts
+                float t1 = Vector2.Dot(q, d1) + wob;
+                float lift = Mathf.Clamp01(Noise(new Vector2(Vector2.Dot(q, new Vector2(-d1.y, d1.x)) * 0.018f, Mathf.Floor(t1 / gap) * 3.1f)) * 2.4f - 0.2f);
+                float ink = Line(Frac(t1 / gap), 0.08f + s * 0.45f, gap) * lift * Mathf.Clamp01(s * 3f) * (0.55f + 0.45f * s);
+                if (s > 0.55f) ink = Mathf.Max(ink, Line(Frac((Vector2.Dot(q, d2) + wob) / (gap * 1.2f)), 0.08f + (s - 0.55f) * 0.8f, gap * 1.2f) * (0.5f + 0.5f * s));
+                ink = Mathf.Max(ink, s * s * 0.45f); // graphite rubbed into the paper
+                if (outline > 0f)
+                {
+                    float o1 = Mathf.Clamp01(outline * 0.7f + 0.5f - Mathf.Abs(d + outline * 0.35f)) * (0.8f + 0.2f * Noise(q * 0.3f));
+                    float dj = sdf(p + jitter / k) * k;
+                    float o2 = Mathf.Clamp01(0.9f - Mathf.Abs(dj + 0.6f)) * 0.45f * Noise(q * 0.05f + new Vector2(7f, 3f));
+                    ink = Mathf.Max(ink, Mathf.Max(o1, o2));
+                }
+                float grain = 0.7f + 0.3f * Noise(q * 0.9f);
+                var c = Color.Lerp(PencilPaper, Graphite, Mathf.Clamp01(ink * grain));
+                int i = y * w + x;
+                if (d > 0.5f)
+                {
+                    // the outline overshooting the shape: on the paper round it
+                    if (cov[i] <= 0f) return;
+                    col[i] = Color.Lerp(col[i], Graphite, Mathf.Clamp01(ink * grain) * 0.6f);
+                    return;
+                }
+                col[i] = cov[i] > 0f ? Color.Lerp(col[i], c, a) : c;
+                cov[i] = Mathf.Max(cov[i], a);
+            });
+        }
+
         // solid ink (pupils, strokes, exclamation marks)
         public void Ink(Func<Vector2, float> sdf)
         {
+            var ink = PaperArt.Pencil ? Graphite : PaperArt.Ink;
             Each(sdf, 1f, (x, y, p, d) =>
             {
                 float a = Mathf.Clamp01(0.5f - d);
                 int i = y * w + x;
-                col[i] = cov[i] > 0f ? Color.Lerp(col[i], PaperArt.Ink, a) : PaperArt.Ink;
+                col[i] = cov[i] > 0f ? Color.Lerp(col[i], ink, a) : ink;
                 cov[i] = Mathf.Max(cov[i], a);
             });
         }
@@ -1408,6 +1462,7 @@ public static class PaperArt
                 float v = amount(p);
                 if (v <= 0f) return;
                 int i = y * w + x;
+                if (PaperArt.Pencil) { col[i] = Color.Lerp(col[i], Graphite, v * 0.6f * (0.6f + 0.4f * Noise(new Vector2(x, y) * 0.9f))); return; }
                 col[i] = Color.Lerp(col[i], PaperArt.Ink, v * 0.85f);
             });
         }
@@ -1442,7 +1497,7 @@ public static class PaperArt
                     var p = new Vector2(x, y);
                     float edgeAt = border + (Noise(p * 0.15f) - 0.5f) * border * 0.7f;
                     bool inPaper = border > 0 && dist[i] <= edgeAt;
-                    var paper = PaperColor * (0.95f + 0.05f * Noise(p * 0.4f));
+                    var paper = (Pencil ? PencilPaper : PaperColor) * (0.95f + 0.05f * Noise(p * 0.4f));
                     if (border > 0 && dist[i] > edgeAt - 1.2f && dist[i] <= edgeAt) paper = Color.Lerp(paper, Hex("#B9AC8E"), 0.7f);
                     Color c = cov[i] > 0f ? Color.Lerp(paper, col[i], cov[i]) : paper;
                     c.a = cov[i] > 0.5f || inPaper ? 1f : 0f;

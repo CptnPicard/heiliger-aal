@@ -10,7 +10,7 @@ public class RtsCamera : MonoBehaviour
     public CinemachinePositionComposer composer;
     public float panSpeed = 30f;
     public float edgePixels = 10f;
-    public float minDistance = 16f, maxDistance = 64f;
+    public float minDistance = 14f, maxDistance = 100f;
     public Vector2 xRange = new Vector2(-48f, 48f);
     public Vector2 zRange = new Vector2(-17f, 15f);
 
@@ -64,7 +64,8 @@ public class RtsCamera : MonoBehaviour
 
             float scroll = mouse.scroll.ReadValue().y;
             if (Mathf.Abs(scroll) > 0.01f)
-                distance = Mathf.Clamp(distance - Mathf.Sign(scroll) * Mathf.Min(Mathf.Abs(scroll), 120f) * 0.03f, minDistance, maxDistance);
+                // in steps of a share of the distance: as quick far out as close in
+                distance = Mathf.Clamp(distance * Mathf.Exp(-Mathf.Sign(scroll) * Mathf.Min(Mathf.Abs(scroll), 120f) * 0.0013f), minDistance, maxDistance);
 
             // middle mouse: grab the ground and drag it
             var cam = Camera.main;

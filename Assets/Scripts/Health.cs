@@ -29,6 +29,22 @@ public class Health : MonoBehaviour
 
     public static readonly List<Health> All = new List<Health>();
 
+    // A wall or a gate: only in the way, not worth attacking while there is a
+    // way round it.
+    public bool Barrier
+    {
+        get
+        {
+            if (barrier < 0)
+            {
+                var b = GetComponent<Building>();
+                barrier = b && b.Def != null && (b.Def.kind == BuildingKind.Wall || b.Def.kind == BuildingKind.Gate) ? 1 : 0;
+            }
+            return barrier == 1;
+        }
+    }
+    int barrier = -1;
+
     Vector3 baseScale;
     Coroutine punch;
 
@@ -109,7 +125,8 @@ public class Health : MonoBehaviour
     }
 
     // Nearest living target of `team` within range. structures: null = any, true/false = only that kind.
-    public static Health Nearest(Vector3 from, Team team, float range, bool? structures = null, Health exclude = null)
+    // barriers: null = any, false = no walls or gates, true = only walls and gates
+    public static Health Nearest(Vector3 from, Team team, float range, bool? structures = null, Health exclude = null, bool? barriers = null)
     {
         Health best = null;
         float bestD = range;
@@ -117,6 +134,7 @@ public class Health : MonoBehaviour
         {
             if (h.team != team || h.IsDead || h == exclude) continue;
             if (structures.HasValue && h.isStructure != structures.Value) continue;
+            if (barriers.HasValue && h.isStructure && h.Barrier != barriers.Value) continue;
             float d = h.EdgeDistance(from);
             if (d <= bestD) { bestD = d; best = h; }
         }
