@@ -21,6 +21,8 @@ public static class WebBuild
         PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
         PlayerSettings.WebGL.decompressionFallback = true;
         PlayerSettings.WebGL.dataCaching = true;
+        PlayerSettings.SplashScreen.show = false; // no "Made with Unity" screen (allowed from Unity 6 on)
+        PlayerSettings.SplashScreen.showUnityLogo = false;
         PlayerSettings.runInBackground = true; // an online host keeps the battle going in an unfocused window
         var scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
         var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions

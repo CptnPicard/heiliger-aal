@@ -17,6 +17,9 @@
   <canvas id="unity-canvas" tabindex="-1"></canvas>
   <div id="loading">Heiliger Aal wird geladen …<div id="bar"><div id="fill"></div></div></div>
   <script>
+    // The game uses neither camera nor microphone: hide them from the engine,
+    // which would otherwise look for devices at start-up.
+    try { Object.defineProperty(Navigator.prototype, "mediaDevices", { get: function () { return undefined; }, configurable: true }); } catch (e) {}
     var canvas = document.getElementById("unity-canvas");
     var config = {
       arguments: [],

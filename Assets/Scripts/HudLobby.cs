@@ -3,12 +3,12 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-// The lobby on the title screen, beside the eel: one's name, "Spiel eröffnen"
+// The lobby on the title screen, under the title and the eel: one's name, "Spiel eröffnen"
 // (then wait until someone takes it on), the games others have opened (click
 // one to play against that player) and "Gegen Bots". The sides are drawn by lot.
 public partial class Hud
 {
-    static readonly Vector2 EelHome = new Vector2(-440f, -300f);
+    static readonly Vector2 EelHome = new Vector2(0f, 92f);
     const int LobbyRows = 3;
 
     TMP_InputField nameField;
@@ -19,7 +19,7 @@ public partial class Hud
 
     void BuildLobby()
     {
-        var p = Panel(titleGroup.transform, "Lobby", new Vector2(0.5f, 0.5f), new Vector2(470, -282), new Vector2(700, 470), PaperC);
+        var p = Panel(titleGroup.transform, "Lobby", new Vector2(0.5f, 0.5f), new Vector2(0, -283), new Vector2(700, 452), PaperC);
         var top = new Vector2(0.5f, 1f);
         Text(p, "Head", "Zum Kampf", 54, Rubric, TextAlignmentOptions.Center, top, new Vector2(0, -48), new Vector2(640, 64));
 
@@ -37,11 +37,11 @@ public partial class Hud
         for (int i = 0; i < LobbyRows; i++)
         {
             int row = i;
-            var b = LobbyButton(p, "", top, new Vector2(0, -330 - i * 54), new Vector2(560, 48), Palette.Enemy, () => JoinRow(row), out var label);
+            var b = LobbyButton(p, "", top, new Vector2(0, -322 - i * 48), new Vector2(560, 44), Palette.Enemy, () => JoinRow(row), out var label);
             label.fontSize = 28;
             gameRows.Add((b, label));
         }
-        noGames = Text(p, "None", "Noch hat niemand ein Spiel eröffnet", 26, Faded(0.6f), TextAlignmentOptions.Center, top, new Vector2(0, -330), new Vector2(640, 36));
+        noGames = Text(p, "None", "Noch hat niemand ein Spiel eröffnet", 26, Faded(0.6f), TextAlignmentOptions.Center, top, new Vector2(0, -322), new Vector2(640, 36));
     }
 
     TMP_InputField InputField(Transform parent, Vector2 anchor, Vector2 pos, Vector2 size)

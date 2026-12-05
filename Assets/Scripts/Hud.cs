@@ -205,14 +205,14 @@ public partial class Hud : MonoBehaviour
 
         // ---- Title ----
         titleGroup = Group("Title");
-        var scrim = Spr(titleGroup.transform, "Scrim", art.banner ? art.banner : art.panel, new Vector2(0.5f, 0.5f), new Vector2(0, 175), new Vector2(1560, 440), Color.white);
+        var scrim = Spr(titleGroup.transform, "Scrim", art.banner ? art.banner : art.panel, new Vector2(0.5f, 0.5f), new Vector2(0, 335), new Vector2(1400, 300), Color.white);
         scrim.raycastTarget = false;
-        var title = Text(titleGroup.transform, "Name", "Heiliger Aal", 170, Rubric, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 115), new Vector2(1700, 200));
+        var title = Text(titleGroup.transform, "Name", "Heiliger Aal", 170, Rubric, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 262), new Vector2(1700, 200));
         title.characterSpacing = 2;
-        Text(titleGroup.transform, "Sub", "Minen graben · Mauern ziehen · Truppen marschieren lassen · den Aal holen", 38, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 5), new Vector2(1500, 50));
+        Text(titleGroup.transform, "Sub", "Minen graben · Mauern ziehen · Truppen marschieren lassen · den Aal holen", 38, InkC, TextAlignmentOptions.Center, new Vector2(0.5f, 0.6f), new Vector2(0, 158), new Vector2(1500, 50));
         if (art.eel)
         {
-            titleEel = Spr(titleGroup.transform, "Aal", art.eel, new Vector2(0.5f, 0.5f), EelHome, new Vector2(1150, 391) * 0.8f, Color.white).rectTransform;
+            titleEel = Spr(titleGroup.transform, "Aal", art.eel, new Vector2(0.5f, 0.5f), EelHome, new Vector2(1150, 391) * 0.6f, Color.white).rectTransform;
             titleEel.GetComponent<Image>().raycastTarget = false;
         }
         BuildLobby();
