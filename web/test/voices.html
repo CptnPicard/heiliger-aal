@@ -1,0 +1,26 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Sprachaufnahmen</title>
+<style>body{font:18px Georgia,serif;background:#f3ead3;color:#24190f;padding:20px;max-width:900px}
+h1{color:#9e2e21}.line{display:flex;align-items:center;gap:14px;margin:10px 0;padding:10px 14px;background:#fff8e6;border:1px solid #c9b98f}
+button{font:16px Georgia;padding:6px 14px;background:#efe3c2;border:1px solid #8a6f4a;cursor:pointer}.v{color:#777;font-size:14px}
+label{margin-left:10px}</style>
+<h1>Sprachaufnahmen (Piper)</h1>
+<p>Alle Zeilen aus <code>tools/voice/lines.json</code>, erzeugt mit <code>tools/voice/make.py</code>.
+<label>Tempo/Tonhöhe <input id="rate" type="range" min="0.6" max="1.8" step="0.05" value="1"> <span id="rv">1.00</span></label></p>
+<div id="list">lädt …</div>
+<script type="module">
+const rate = document.getElementById('rate');
+rate.oninput = () => { document.getElementById('rv').textContent = (+rate.value).toFixed(2); };
+const lines = await (await fetch('../assets/voice/lines.json', { cache: 'no-store' })).json();
+const list = document.getElementById('list');
+list.textContent = '';
+for (const l of lines) {
+  const row = document.createElement('div');
+  row.className = 'line';
+  const b = document.createElement('button');
+  b.textContent = '▶';
+  b.onclick = () => { const a = new Audio(`../assets/voice/${l.file}.m4a?${Date.now()}`); a.preservesPitch = false; a.playbackRate = +rate.value; a.play(); };
+  row.append(b);
+  row.insertAdjacentHTML('beforeend', `<div>„${l.say}“<div class="v">${l.note ? '<b>' + l.note + '</b> · ' : ''}${l.file} · ${l.voice}</div></div>`);
+  list.append(row);
+}
+</script>

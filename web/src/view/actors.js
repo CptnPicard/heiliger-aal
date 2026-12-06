@@ -111,6 +111,7 @@ export class Actors {
       if (!seen.has(id)) {
         this.objs.delete(id);
         if (o.userData.visual && o.userData.collapse) this.dying.push({ o, t: 0, kind: 'collapse', p0: o.userData.visual.position.clone(), r: (Math.random() - 0.5) * 16 * D });
+        else if (o.userData.fling) this.flingAway(o);
         else this.root.remove(o);
         if (o.userData.visual) wallsChanged = true;
       }
@@ -134,7 +135,10 @@ export class Actors {
       case 'done': if (o) o.userData.pop = 0; break;
       case 'spawn': { const b = this.objs.get(e.from); if (b) b.userData.pop = 0; break; }
       case 'gone': if (o) o.userData.collapse = e.collapse; break;
-      case 'die': if (o && o.userData.kind === 'BlackKnight') { this.loseLimb(o, 3, true); } break;
+      case 'die':
+        if (o && e.fling) o.userData.fling = e.fling;   // blown away by the Holy Hand Grenade
+        else if (o && o.userData.kind === 'BlackKnight') this.loseLimb(o, 3, true);
+        break;
     }
   }
 
@@ -225,9 +229,19 @@ export class Actors {
     const ud = o.userData, J = ud.joints, body = ud.body;
     const add = (d, f, hold = false) => ud.anims.push({ t: 0, d, f, hold });
     switch (e.a) {
-      case 'lunge':
-        add(0.2, (k) => { body.position.x = Math.sin(k * Math.PI) * 0.08; });
+      case 'lunge': {
+        // a blow: wind up, step in and chop (held, so walking doesn't overwrite it).
+        // The sword arm swings only while the knight still has it.
+        const sword = J.sword && !J.sword.userData.dropped ? J.sword : null;
+        add(0.42, (k) => {
+          const up = k < 0.4 ? ease.outCubic(k / 0.4) : 1 - ease.outCubic((k - 0.4) / 0.6);   // wind-up, then the chop
+          const hit = k < 0.4 ? 0 : Math.sin((k - 0.4) / 0.6 * Math.PI);
+          body.position.set(-0.06 * up + 0.22 * hit, ud.bodyBaseY + 0.04 * up, 0);
+          body.rotation.set(0, 0, (8 * up - 12 * hit) * D);
+          if (sword) sword.rotation.z = ud.rest.sword + (50 * up - 75 * hit) * D;
+        }, true);
         break;
+      }
       case 'charge':
         // Steckenpferd-Reiter: the hobby horse rears up, then he rams it into the foe
         add(0.5, (k) => {
@@ -298,9 +312,44 @@ export class Actors {
     }
   }
 
+  // a unit hit by the Holy Hand Grenade: off it flies, spinning, trailing blood,
+  // and lands in a pool of it
+  flingAway(o) {
+    const [dx, dz, power] = o.userData.fling;
+    const v = 5 + 9 * power * (0.8 + Math.random() * 0.4), up = 5 + 6 * power * (0.8 + Math.random() * 0.4);
+    const p = o.position;
+    this.fx.burst(p.x, 0.7, p.z, 'blood', 26, 5.5, 0.24);
+    o.traverse((c) => { if (c.name === 'TeamRing') c.visible = false; });   // the ring stays behind
+    // a few of them scream (not all at once: that would be a din), each flies with a rush
+    const now = performance.now();
+    this.yells = (this.yells || []).filter((t) => now - t < 400);
+    if (this.yells.length < 3) { this.yells.push(now); const [sx, sz] = [p.x, -p.z]; setTimeout(() => this.sfx.playAt('yell', sx, sz, 0.75, 0.18), 60 + Math.random() * 160); }
+    if (Math.random() < 0.5) this.sfx.playAt('flyby', p.x, -p.z, 0.5, 0.2);
+    this.dying.push({ o, t: 0, kind: 'fling', p0: p.clone(), dir: [dx, -dz], v, up, land: 2 * up / 20, spin: (Math.random() < 0.5 ? -1 : 1) * (8 + 10 * power), s0: o.scale.clone() });
+  }
+
   updateDying(dt) {
     for (const d of this.dying) {
       d.t += dt;
+      if (d.kind === 'fling') {
+        const body = d.o.userData.body, ta = Math.min(d.t, d.land), G = 20;
+        const slide = d.t > d.land ? Math.min(0.6, (d.t - d.land) * 2) : 0;
+        d.o.position.set(d.p0.x + d.dir[0] * (d.v * ta + slide), Math.max(0, d.up * ta - G * ta * ta / 2), d.p0.z + d.dir[1] * (d.v * ta + slide));
+        if (body) body.rotation.z = d.t < d.land ? d.spin * d.t : Math.PI / 2 * Math.sign(d.spin);   // lands on its side
+        const q = d.o.position;
+        if (d.t < d.land) {
+          for (let i = 0; i < 2; i++) this.fx.emit(q.x, q.y + 0.6, q.z, (Math.random() - 0.5) * 2, Math.random() * 1.5, (Math.random() - 0.5) * 2, new THREE.Color('#9E1B1B'), 0.14 + Math.random() * 0.1, 0.6);
+        } else if (!d.landed) {
+          d.landed = true;
+          this.fx.splat(q.x, -q.z);
+          this.sfx.playAt('squish', q.x, -q.z, 0.7, 0.2);
+          this.fx.burst(q.x, 0.3, q.z, 'blood', 12, 2.5, 0.2);
+          this.fx.dust(q.x, q.z, 0.5);
+        }
+        if (d.t > 2.6) { const f = Math.max(0, 1 - (d.t - 2.6) / 0.5); d.o.scale.copy(d.s0).multiplyScalar(f); }
+        if (d.t > 3.1) { this.root.remove(d.o); d.done = true; }
+        continue;
+      }
       if (d.kind === 'limb') {
         const k = Math.min(1, d.t / 0.35);
         d.o.position.lerpVectors(d.p0, d.p1, k);

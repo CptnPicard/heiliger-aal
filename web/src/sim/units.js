@@ -7,7 +7,7 @@
 //
 // Scripted attacks are generators: `yield 0.4` waits 0.4 s of game time.
 
-import { opponent, counter } from '../content.js';
+import { opponent, counter, unitWorth } from '../content.js';
 import { Grid } from './grid.js';
 import { Inflate } from './nav.js';
 
@@ -197,12 +197,14 @@ export class Unit {
   pickTarget() {
     const foe = opponent(this.team);
     if (this.kind === 'Prophet') {
-      // prefer an enemy unit that can be converted
-      let best = null, bestD = this.def.aggro;
+      // an enemy unit that can be converted: the dearest in reach, of those the nearest
+      let best = null, bestW = -1, bestD = Infinity;
       for (const u of this.sim.units) {
         if (u.team !== foe || u.dead || u.kind === 'Prophet') continue;
         const d = edge(u, this.x, this.z);
-        if (d < bestD) { bestD = d; best = u; }
+        if (d > this.def.aggro) continue;
+        const w = unitWorth(u.def);
+        if (w > bestW || (w === bestW && d < bestD)) { best = u; bestW = w; bestD = d; }
       }
       if (best) return best;
     }
@@ -384,12 +386,14 @@ export class Unit {
     const recite = rand() < 0.15 && this.sim.time >= (this.sim.nextSay || 0);
     if (recite) this.sim.nextSay = this.sim.time + 12;
     if (recite) {
-      for (const line of ['Eins!', 'Zwei!', 'Fünf!', '…äh, DREI!']) {
+      // spoken (assets/voice/monk_count): the bubbles follow the words of the recording
+      this.sim.emit({ t: 'voice', name: 'monk_count', x: this.x, z: this.z });
+      for (const [line, wait] of [[null, 0.12], ['Eins!', 0.48], ['Zwei!', 0.34], ['Fünf!', 0.64], ['…äh, drei!', 0.5]]) {
         if (this.dead) return;
-        this.sayLine(line);
-        yield line.length > 6 ? 0.6 : 0.42;
+        if (line) this.sayLine(line);
+        yield wait;
       }
-    } else yield 1.1;
+    } else yield 1.9;   // a long wind-up: quick units can get him first
     if (this.dead) return;
     if (t && !t.dead) aim = [t.x, t.z];
     this.sim.emit({ t: 'anim', id: this.id, a: 'throw' });
@@ -398,7 +402,7 @@ export class Unit {
     const me = this;
     this.sim.lob(this.x + 0.3, 2.4, this.z, aim[0], aim[1], this.def.flightTime, 4.5, 'grenade', (x, z) => {
       this.sim.fx('holy', x, z, { r: radius });
-      this.sim.areaDamage(x, z, radius, opponent(team), dmg, mult, false, this.def);
+      this.sim.areaDamage(x, z, radius, opponent(team), dmg, mult, false, this.def, true);
       if (recite && !me.dead) me.sayLine('Halleluja!');
     });
     yield 0.4;

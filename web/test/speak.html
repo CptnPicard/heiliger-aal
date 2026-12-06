@@ -1,0 +1,22 @@
+<!DOCTYPE html><pre id="out">läuft …</pre><script type="module">
+// Do the recorded lines load and play? (headless: --autoplay-policy=no-user-gesture-required)
+import { Sfx } from '../src/audio/sfx.js';
+const out = [], log = (s) => { console.log('T: ' + s); out.push(s); document.getElementById('out').textContent = out.join('\n'); };
+try {
+  const sfx = new Sfx();
+  sfx.unlock();
+  await sfx.loadVoices();
+  log('index: ' + Object.keys(sfx.voiceIndex).join(' | '));
+  for (const f of ['en_start', 'fr_start', 'monk_count', 'knight_fleischwunde', 'knight_kratzer']) {
+    const c = await sfx.voiceClip(f);
+    log(`${f}: ${c ? c.duration.toFixed(2) + ' s' : 'FEHLT'}`);
+  }
+  log('spricht: ' + await sfx.speak('fr_start') + ' · zweite gleichzeitig: ' + await sfx.speak('Nur ein Kratzer!'));
+  sfx.speaking = false;
+  sfx.listener = [0, 0];
+  sfx.onEvent({ t: 'voice', name: 'monk_count', x: 3, z: 0 }, 0);
+  await new Promise((r) => setTimeout(r, 300));
+  log('voice-Event spricht: ' + sfx.speaking);
+  log('FERTIG');
+} catch (e) { log('FEHLER ' + e); }
+</script>

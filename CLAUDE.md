@@ -29,6 +29,7 @@ Deploy: render.yaml (Render.com, nur Python).
 - Ganze Wehranlage ansehen: `?play&scene=fort&skip=60&at=-30,12,28` (Ring mit Toren und Türmen)
 - Teststart mit Heer: `?play&scene=army` — 10 Einheiten und 5 fertige Gebäude (`&n=16`, `&foe=10`, `&foeb`)
 - Siegbildschirm ansehen: `?play&scene=win&skip=1` (`&lose` für die Niederlage)
+- Heilige Handgranate: `?play&scene=grenade&at=-30,0,30` Mönch gegen Gegnerhaufen (`&again` immer wieder, `&fast` Hasen/Reiter greifen ihn an, `&no` nur der Effekt; headless `&drive`). Wer im Radius steht, stirbt sofort und fliegt (sim `areaDamage` oneHit → `die` mit `fling` → actors `flingAway`); Ritter-Hieb: `?play&scene=blow&k=0.7&at=-22,0,7`
 - `?net=host&name=A` / `?net=join&name=B` eröffnet bzw. betritt automatisch ein Online-Spiel
 - `window.game` in der Konsole: das Game-Objekt (`game.sim`, `game.command({...})`)
 
@@ -65,7 +66,7 @@ web/
     camera.js               RTS-Kamera
   src/ui/                   hud.js (HUD, Lebensbalken, Sprechblasen, Minikarte), input.js (Maus/Tasten,
                             Bauen, Auswahl), lobby.js (Titelbildschirm-Lobby)
-  src/audio/sfx.js          alle Geräusche, synthetisch mit WebAudio (keine Audiodateien)
+  src/audio/sfx.js          alle Geräusche, synthetisch mit WebAudio; dazu Sprachaufnahmen (speak/speakAt)
   src/audio/mittelalter.js  Musik (MittelalterMusik): Stücke 'reise' (Sammeln) und 'kampf' (Angriff!),
                             Noten als Text in TRACKS, live mit WebAudio gespielt; anhören: web/test/music.html
   src/net/net.js            Online: NetClient (Lobby) und Match (Host rechnet, Gast ist Marionette)
@@ -76,10 +77,23 @@ web/
   vendor/three/             Three.js r170 (über die Import-Map in index.html)
 server/server.py            Webserver + Lobby/Relay (nur Python-Standardbibliothek)
 tools/unity/ExportWeb.cs    hat scene.json aus Unity erzeugt (nur noch Referenz)
+tools/voice/                Sprachaufnahmen mit Piper (lokal): lines.json + make.py → web/assets/voice/
 ```
 
 Ablauf eines Frames (main.js `frame`): feste Sim-Schritte zu 1/30 s → `sim.events` werden an
 actors/fx/sfx/hud verteilt (`handle`) → actors.sync, fx.update, Kamera, HUD → render.
+
+## Stimmen (Piper)
+
+Gesprochene Sätze liegen als `web/assets/voice/<datei>.m4a`; `tools/voice/lines.json` sagt, mit welcher
+Stimme/Einstellung sie entstanden. `tools/voice/.venv/bin/python tools/voice/make.py` erzeugt fehlende
+(Einrichtung: Docstring in make.py; `.venv/` und `models/` sind nicht im Repo). Anhören: `web/test/voices.html`.
+**Piper spricht jeden Satz bei jedem Lauf etwas anders** — vom Nutzer ausgewählte Aufnahmen haben
+`"keep": true` und werden nicht neu erzeugt (einige sind nachträglich geschnitten). Im Spiel:
+- Sprechblase, deren Text in `index.json` steht (Feld `text` in lines.json), spricht mit (hud.js `say`)
+- Event `{t:'voice', name, x, z}` spielt eine Aufnahme am Ort (z.B. der Mönch: `monk_count`, die
+  Sprechblasen folgen den Wörtern der Aufnahme, units.js `ritual`); Eröffnung: `en_start`, `fr_start`
+- Immer nur eine Stimme zugleich. Test: `web/test/speak.html`, `?play&scene=voices&skip=90` (loggt Mönch-Takt)
 
 ## Konventionen
 
@@ -87,7 +101,7 @@ actors/fx/sfx/hud verteilt (`handle`) → actors.sync, fx.update, Kamera, HUD �
   `(x, y, -z)` (`toV3` in stage.js). Die Straße liegt bei z≈0, Blau (Engländer, Team 0) links
   (x<0), Rot (Franzosen, Team 1) rechts. Ein Schachbrettfeld = 3 m.
 - **Sim ↔ Darstellung nur über Events:** Die Sim ruft nie Three.js/DOM auf, sondern `sim.emit({t: ...})`.
-  Event-Typen: `fx` (kind burst/blood/dust/splat/holy/impact/goldring/shake), `sfx` (name, x, z, vol),
+  Event-Typen: `fx` (kind burst/blood/dust/splat/holy/impact/goldring/shake), `sfx` (name, x, z, vol), `voice` (name, x, z),
   `say`, `anim` (a: lunge/leap/raise/throw/rest/fling/pray/amen), `limb`, `hit`, `done`, `spawn`, `site`,
   `gone`, `die`, `team`, `float`, `notice`, `castleHit`, `castleFall`.
   Neue Effekte: Event in der Sim auslösen, in fx.js/sfx.js/actors.js `onEvent` behandeln.

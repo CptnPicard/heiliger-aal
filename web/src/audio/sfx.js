@@ -15,6 +15,7 @@ export class Sfx {
     this.musicGain = load('music', 0.7);
     this.sfxGain = load('sfx', 0.9);
     this.musicVolume = 0.8;
+    this.voiceVolume = 0.9;   // the recordings are loud already (Piper speaks near full scale)
     this.hearingRange = 42;
     this.listener = [0, 0]; // camera focus, game x/z
     this.voices = 0;
@@ -33,6 +34,13 @@ export class Sfx {
     this.build();
     this.music = new MittelalterMusik(this.ctx, this.musicBus);
     this.music.spiele(this.mood === 'attack' ? 'kampf' : 'reise');
+    this.preloadVoices();
+  }
+
+  // fetched and decoded ahead, so a line starts with its text
+  async preloadVoices() {
+    await this.loadVoices();
+    for (const f of new Set([...Object.values(this.voiceIndex), 'en_start', 'fr_start', 'monk_count'])) this.voiceClip(f);
   }
 
   // 'calm' (Sammeln, title) or 'attack' (Angriff!)
@@ -63,6 +71,52 @@ export class Sfx {
     s.start();
   }
 
+  // ------------------------------------------------------------------ spoken lines
+  // Recorded with Piper (tools/voice): assets/voice/<file>.m4a; index.json says
+  // which shown text has a recording. One voice speaks at a time.
+  loadVoices() {
+    this.voicesLoaded ??= (async () => {
+      this.voiceClips = new Map();
+      let index = {};
+      try { index = await (await fetch(new URL('../../assets/voice/index.json', import.meta.url))).json(); } catch { /* no voices */ }
+      this.voiceIndex = index;
+    })();
+    return this.voicesLoaded;
+  }
+
+  async voiceClip(file) {
+    let p = this.voiceClips.get(file);
+    if (!p) {
+      p = fetch(new URL(`../../assets/voice/${file}.m4a`, import.meta.url)).then((r) => r.arrayBuffer()).then((b) => this.ctx.decodeAudioData(b)).catch(() => null);
+      this.voiceClips.set(file, p);
+    }
+    return p;
+  }
+
+  // speaks `key`: a shown text with a recording, or a file name; false if there is none
+  async speak(key, volume = 1) {
+    if (!this.ctx) return false;
+    await this.loadVoices();
+    const file = this.voiceIndex[key] || (/^[a-z_0-9]+$/.test(key) ? key : null);
+    if (!file || this.speaking) return false;
+    this.speaking = true;
+    const clip = await this.voiceClip(file);
+    if (!clip) { this.speaking = false; return false; }
+    const s = this.ctx.createBufferSource(), g = this.ctx.createGain();
+    s.buffer = clip;
+    g.gain.value = volume * this.voiceVolume;
+    s.connect(g); g.connect(this.sfxBus);
+    s.onended = () => { this.speaking = false; };
+    s.start();
+    return true;
+  }
+
+  speakAt(key, x, z, volume = 1) {
+    const d = Math.hypot(x - this.listener[0], z - this.listener[1]);
+    const atten = Math.max(0, Math.min(1, 1 - d / this.hearingRange));
+    if (atten > 0.05) this.speak(key, volume * (0.4 + 0.6 * atten));
+  }
+
   playAt(name, x, z, volume = 1, jitter = 0.08) {
     const d = Math.hypot(x - this.listener[0], z - this.listener[1]);
     const atten = Math.max(0, Math.min(1, 1 - d / this.hearingRange));
@@ -72,6 +126,7 @@ export class Sfx {
 
   // a game event: { t: 'sfx', name, x, z, vol, jitter, team? } (team: only for that side's player)
   onEvent(e, myTeam) {
+    if (e.t === 'voice') { this.speakAt(e.name, e.x, e.z); return; }
     if (e.t !== 'sfx') return;
     if (e.team !== undefined && e.team !== myTeam) return;
     if (e.x === undefined) this.play(e.name, e.vol, e.jitter);
@@ -98,6 +153,15 @@ export class Sfx {
     c.stonehit = synth(0.15, (t, d) => (sine(220, t) * 0.5 + noise() * 0.4) * decay(t, d, 5));
     c.collapse = synth(1.6, (t, d) => (lowNoise(0.05) * 1.2 + (Math.random() < 0.0015 ? 1 : 0)) * decay(t, d, 2));
     c.moo = synth(0.9, moo);
+    // the Holy Hand Grenade: a crack, a deep thump and a long rumble; then the choir of heaven
+    c.holyboom = synth(2.6, (t, d) => noise() * 1.2 * decay(t, 0.05, 1) + sine(lerp(70, 32, t / 0.6), t) * 1.1 * decay(t, 1.2, 2.2)
+      + lowNoise(0.06) * 1.3 * decay(t, d, 2.2) + (Math.random() < 0.002 * decay(t, d, 3) ? noise() * 0.8 : 0));
+    c.heaven = heaven(3.2);
+    // blown away by it: a falling "Aaaaah!", the rush of the flight, a wet smack on landing
+    c.yell = yell(1.1);
+    c.flyby = synth(0.7, (t, d) => { const s = Math.sin(Math.PI * t / d); return (lowNoise(0.25) * 0.5 + noise() * 0.12) * s * s; });
+    c.squish = synth(0.4, (t, d) => sine(lerp(170, 55, t / 0.18), t) * 0.7 * decay(t, 0.25, 2) + lowNoise(0.35) * 1.1 * decay(t, d, 4)
+      + noise() * 0.35 * decay(t, 0.06, 1) + noise() * 0.25 * (pulse(t, 0.07) + pulse(t, 0.13)));
     c.choir = choir(1.7);
     c.convert = notes([1046, 1318, 1568, 2093], 0.07);
     c.fanfare = fanfare();
@@ -159,6 +223,34 @@ function choir(d) {
       }
     }
     return s * 0.16 * env(t, dur, 0.35, 0.5);
+  });
+}
+// a little paper man screaming as he flies: a voice ("a" formants) sliding down
+function yell(d) {
+  return synth(d, (t, dur) => {
+    const f0 = lerp(620, 230, (t / dur) ** 1.3) * (1 + 0.04 * sine(7, t));
+    let s = 0;
+    for (let h = 1; h <= 14; h++) {
+      const fh = f0 * h;
+      s += sine(fh, t) * (Math.exp(-(((fh - 850) / 180) ** 2)) + 0.6 * Math.exp(-(((fh - 1250) / 220) ** 2)) + 0.25 * Math.exp(-(((fh - 2700) / 400) ** 2)) + (h === 1 ? 0.2 : 0));
+    }
+    return s * 0.8 * env(t, dur, 0.04, 0.35) + noise() * 0.06 * env(t, dur, 0.04, 0.35);
+  });
+}
+// a bright major chord, swelling in like a choir, with a bell on top
+function heaven(d) {
+  const chord = [261.63, 329.63, 392, 523.25, 659.25];
+  return synth(d, (t, dur) => {
+    let s = 0;
+    for (let v = 0; v < chord.length; v++) {
+      const f = chord[v] * (1 + 0.005 * sine(4.6 + v * 0.5, t + v));
+      for (let h = 1; h <= 6; h++) {
+        const fh = f * h;
+        s += sine(fh, t) * (Math.exp(-(((fh - 900) / 420) ** 2)) + (h === 1 ? 0.4 : 0)) / h;
+      }
+    }
+    const bell = (sine(1046.5, t) + 0.5 * sine(2093, t) + 0.25 * sine(3140, t)) * decay(t, 2.2, 4);
+    return s * 0.2 * env(t, dur, 0.6, 1.4) + bell * 0.3;
   });
 }
 function fanfare() {

@@ -205,22 +205,31 @@ export class Sim {
   heal(h, amount) { if (!h.dead && amount > 0) h.hp = Math.min(h.max, h.hp + amount); }
 
   // by: the attacker's unit def (for the rock-paper-scissors factor)
-  areaDamage(x, z, radius, victims, damage, structMult, siege, by = null) {
+  // oneHit: every unit in the blast dies at once and is flung away from it (Holy Hand Grenade)
+  areaDamage(x, z, radius, victims, damage, structMult, siege, by = null, oneHit = false) {
     const hits = this.all.filter((h) => h.team === victims && !h.dead && edge(h, x, z) <= radius);
     for (const h of hits) {
+      if (oneHit && h.type === 'unit') {
+        let dx = h.x - x, dz = h.z - z;
+        const l = Math.hypot(dx, dz);
+        if (l < 0.2) { const a = Math.random() * Math.PI * 2; dx = Math.cos(a); dz = Math.sin(a); } else { dx /= l; dz /= l; }
+        h.hp = 0;
+        this.kill(h, { fling: [dx, dz, 1 - 0.6 * Math.min(1, l / radius)] });
+        continue;
+      }
       const falloff = 1 - 0.5 * edge(h, x, z) / Math.max(0.01, radius);
       const vs = h.structure ? structMult : by && h.type === 'unit' ? counter(by, h.def) : 1;
       this.hurt(h, damage * falloff * vs, { siege });
     }
   }
 
-  kill(h) {
+  kill(h, { fling = null } = {}) {
     if (h.dead) return;
     h.dead = true;
     if (h.type === 'unit') {
       this.kills[opponent(h.team)]++;
       this.army.forget(h);
-      this.emit({ t: 'die', id: h.id, x: h.x, z: h.z, team: h.team });
+      this.emit({ t: 'die', id: h.id, x: h.x, z: h.z, team: h.team, fling });
       this.fx('burst', h.x, h.z, { y: 0.6, color: h.team === 0 ? 'ally' : 'enemy', n: 12, speed: 3.5 });
       this.fx('dust', h.x, h.z, { scale: 0.6 });
       this.sfx('pop', h.x, h.z, 0.5);

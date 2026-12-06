@@ -1,0 +1,23 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Geräusche</title>
+<style>body{font:18px Georgia,serif;background:#f3ead3;padding:20px}button{font:16px Georgia;margin:4px;padding:6px 12px}</style>
+<h1>Geräusche (synthetisch, sfx.js)</h1><p>Klicken zum Anhören. <b>Granate</b> spielt die ganze Folge wie im Spiel.</p>
+<div id="list"></div><pre id="out"></pre>
+<script type="module">
+import { Sfx } from '../src/audio/sfx.js';
+const sfx = new Sfx(), list = document.getElementById('list');
+const all = document.createElement('button'); all.textContent = 'Granate (alles)'; list.append(all);
+all.onclick = () => {
+  sfx.unlock(); sfx.listener = [0, 0];
+  sfx.play('holyboom'); setTimeout(() => sfx.play('heaven', 0.9, 0), 350);
+  for (let i = 0; i < 6; i++) { setTimeout(() => sfx.play('flyby', 0.5, 0.2), 30 * i); if (i < 3) setTimeout(() => sfx.play('yell', 0.75, 0.18), 80 + i * 70); setTimeout(() => sfx.play('squish', 0.7, 0.2), 700 + Math.random() * 400); }
+};
+sfx.unlock();
+const out = [];
+for (const name of Object.keys(sfx.clips || {})) {
+  const b = document.createElement('button'); b.textContent = name; b.onclick = () => { sfx.unlock(); sfx.play(name, 1, 0); }; list.append(b);
+  const c = sfx.clips[name], d = c.getChannelData ? c.getChannelData(0) : c;
+  let m = 0; for (const v of d) m = Math.max(m, Math.abs(v));
+  out.push(`${name} ${(d.length / (c.sampleRate || 44100)).toFixed(2)} s, Spitze ${m.toFixed(2)}`);
+}
+document.getElementById('out').textContent = out.join('\n');
+</script>

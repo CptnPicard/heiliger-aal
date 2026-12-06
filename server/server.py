@@ -37,6 +37,7 @@ MIME = {
     ".ttf": "font/ttf",
     ".json": "application/json",
     ".png": "image/png",
+    ".m4a": "audio/mp4",
     ".ico": "image/x-icon",
     ".css": "text/css",
 }

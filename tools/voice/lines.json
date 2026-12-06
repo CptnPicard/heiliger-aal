@@ -1,0 +1,70 @@
+{
+ "_": "Spoken lines (see make.py): a line is one voice (voice, speaker, length, pitch, say) or `parts` with a `gap` (s) between them. `text`: the shown text that plays it in the game (empty: played by its file name, e.g. the opening). speaker: the model's speaker id (thorsten_emotional: 0 amused, 1 angry, 2 disgusted, 3 drunk, 4 neutral, 5 sleepy, 6 surprised, 7 whisper); length > 1 slower; pitch < 1 deeper (also slower: pair it with length = pitch); note: for the listening page.",
+ "lines": [
+  {
+   "file": "en_start",
+   "voice": "de_DE-thorsten_emotional-medium",
+   "speaker": 3,
+   "pitch": 1.1,
+   "length": 1.15,
+   "say": "Gebt uns den Heiligen Gral!",
+   "text": "",
+   "note": "Engländer: betrunken, etwas höher (gewählt)",
+   "keep": true
+  },
+  {
+   "file": "fr_start",
+   "text": "",
+   "note": "Franzose: Tom, starker Akzent (gewählt)",
+   "parts": [
+    {
+     "voice": "fr_FR-tom-medium",
+     "length": 1.1,
+     "say": "Die wollen einen Aaaal.",
+     "gap": 0
+    },
+    {
+     "voice": "fr_FR-tom-medium",
+     "length": 0.9,
+     "say": "Ha ha ha ha!",
+     "gap": 0.15
+    },
+    {
+     "voice": "fr_FR-tom-medium",
+     "gap": 0.6,
+     "say": "Ihrrrrr Scheiß Engländer!"
+    }
+   ],
+   "keep": true
+  },
+  {
+   "voice": "de_DE-karlsson-low",
+   "length": 0.85,
+   "file": "monk_count",
+   "text": "",
+   "note": "Mönch: Karlsson, schlicht (gewählt, Aufnahme 1; nicht neu erzeugen)",
+   "say": "Eins, zwei, fünf. Äh, drei.",
+   "keep": true
+  },
+  {
+   "file": "knight_fleischwunde",
+   "voice": "de_DE-thorsten-high",
+   "pitch": 0.75,
+   "length": 0.75,
+   "say": "Nur eine Fleischwunde!",
+   "text": "Nur eine Fleischwunde!",
+   "note": "Ritter: Thorsten tief (0,75, gewählt)",
+   "keep": true
+  },
+  {
+   "file": "knight_kratzer",
+   "voice": "de_DE-thorsten-high",
+   "pitch": 0.75,
+   "length": 0.75,
+   "say": "Nur ein Kratzer!",
+   "text": "Nur ein Kratzer!",
+   "note": "Ritter: Thorsten tief (0,75)",
+   "keep": true
+  }
+ ]
+}

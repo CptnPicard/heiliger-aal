@@ -8,7 +8,7 @@ import { Buildings, roadZ, teamName } from '../content.js';
 import { Grid, W, H, Cell } from './grid.js';
 import { Formations } from './army.js';
 
-const Opening = ['Hasenbau', 'Goldmine', 'Stall', 'Hasenbau', 'Goldmine', 'Ritterhalle', 'Kapelle', 'Wachturm', 'Werkstatt', 'Goldmine', 'Sternenstall'];
+const Opening = ['Hasenbau', 'Goldmine', 'Stall', 'Hasenbau', 'Goldmine', 'Ritterhalle', 'Wachturm', 'Sternenstall', 'Werkstatt', 'Goldmine', 'Kapelle'];   // the Kapelle (Mönche) is the dear endgame
 const Later = ['Hasenbau', 'Stall', 'Ritterhalle', 'Ritterhalle', 'Kapelle', 'Werkstatt', 'Sternenstall', 'Stall'];
 
 export class Bot {

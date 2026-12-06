@@ -143,8 +143,11 @@ export class Hud {
       await wait(s * 1000); d.style.opacity = 0; await wait(250);
     };
     await wait(600);
+    const sfx = this.game.sfx;
+    sfx.speak('en_start');
     await line('Engländer:  „Gebt uns den Heiligen Gral!“', 'var(--blue)', 2.4);
-    await line('Franzosen:  „Die wollen unseren Heiligen Aal!“', 'var(--red)', 2.6);
+    sfx.speak('fr_start');
+    await line('Franzosen:  „Die wollen einen Aaal … Ihr Scheiß Engländer!“', 'var(--red)', 5.9);
   }
 
   notice(text, color = 'enemy') {
@@ -164,7 +167,10 @@ export class Hud {
       case 'float': if (e.team === undefined || e.team === me) this.floatText(e.x, e.z, e.text, e.color, e.y ?? 0.9); break;
       case 'say': {
         const o = g.actors.objs.get(e.id);
-        if (o) this.bubble(o, e.text, e.team);
+        if (o) {
+          this.bubble(o, e.text, e.team);
+          if (g.sfx.voiceIndex?.[e.text]) g.sfx.speakAt(e.text, o.position.x, -o.position.z);   // recorded (assets/voice)
+        }
         break;
       }
       case 'castleHit': if (e.team === me) this.hitEdge(); break;

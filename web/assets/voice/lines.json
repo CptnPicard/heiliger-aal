@@ -1,0 +1,32 @@
+[
+ {
+  "file": "en_start",
+  "say": "Gebt uns den Heiligen Gral!",
+  "note": "Engländer: betrunken, etwas höher (gewählt)",
+  "voice": "de_DE-thorsten_emotional-medium"
+ },
+ {
+  "file": "fr_start",
+  "say": "Die wollen einen Aaaal. … Ha ha ha ha! … Ihrrrrr Scheiß Engländer!",
+  "note": "Franzose: Tom, starker Akzent (gewählt)",
+  "voice": "fr_FR-tom-medium + fr_FR-tom-medium + fr_FR-tom-medium"
+ },
+ {
+  "file": "monk_count",
+  "say": "Eins, zwei, fünf. Äh, drei.",
+  "note": "Mönch: Karlsson, schlicht (gewählt, Aufnahme 1; nicht neu erzeugen)",
+  "voice": "de_DE-karlsson-low"
+ },
+ {
+  "file": "knight_fleischwunde",
+  "say": "Nur eine Fleischwunde!",
+  "note": "Ritter: Thorsten tief (0,75, gewählt)",
+  "voice": "de_DE-thorsten-high"
+ },
+ {
+  "file": "knight_kratzer",
+  "say": "Nur ein Kratzer!",
+  "note": "Ritter: Thorsten tief (0,75)",
+  "voice": "de_DE-thorsten-high"
+ }
+]

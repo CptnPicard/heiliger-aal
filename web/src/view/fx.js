@@ -72,6 +72,8 @@ export class Fx {
     this.beams = [];
     this.marker = null;
     this.flashT = 1;
+    this.glows = [];
+    this.rings = [];
   }
 
   // ------------------------------------------------------------------ particles
@@ -108,15 +110,41 @@ export class Fx {
     }
   }
 
+  // the Holy Hand Grenade: a fat bang (white flash, shock ring, dust, stones),
+  // then heavenly light: a cross of light rising out of a pillar of light,
+  // the ground glowing gold, sparks drifting up, and the choir
   holy(x, z, r) {
-    this.rays(x, 0, z, 28, r * 3.2, 0.35, 0.15);
-    this.rays(x, 0, z, 12, r * 2.2, 0.25, 1.4);
-    this.burst(x, 0.5, z, 'gold', 30, 6, 0.3);
-    this.burst(x, 0.5, z, 'sunWarm', 16, 4, 0.45);
-    this.dust(x, z, r);
-    this.flash(x, z, 18);
-    this.shake(1.4);
-    this.sfx?.playAt('boom', x, z, 1, 0.05);
+    this.burst(x, 0.6, z, 'snow', 40, 9, 0.45);
+    this.burst(x, 0.6, z, 'gold', 60, 7, 0.35);
+    this.burst(x, 0.4, z, 'stone', 24, 6, 0.22);
+    this.rays(x, 0, z, 36, r * 3.4, 0.4, 0.12);
+    this.dust(x, z, r * 1.3);
+    this.ring(x, z, r * 1.5);
+    this.flash(x, z, 45);
+    this.shake(2.4);
+    this.glows.push({ x, z, r, t: 0, d: 3, cross: this.sprite('cross', x, z), beam: this.sprite('beam', x, z) });
+    this.glowLight = { x, z, t: 0, d: 3 };
+    this.sfx?.playAt('holyboom', x, z, 1, 0.03);
+    setTimeout(() => this.sfx?.playAt('heaven', x, z, 0.9, 0), 350);
+  }
+
+  // a shock ring on the ground
+  ring(x, z, r) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 48), new THREE.MeshBasicMaterial({ color: Palette.sunWarm, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(x, 0.12, z);
+    this.root.add(m);
+    this.rings.push({ o: m, t: 0, r });
+  }
+
+  // glowing light pictures (drawn once on a canvas): a cross, a pillar
+  sprite(kind, x, z) {
+    if (!this.lightTex) this.lightTex = { cross: lightCross(), beam: lightBeam() };
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.lightTex[kind], transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+    s.position.set(x, 0, z);
+    s.renderOrder = 6;
+    this.root.add(s);
+    return s;
   }
 
   impact(x, z, r, cow) {
@@ -236,6 +264,40 @@ export class Fx {
       this.flashT = Math.min(1, this.flashT + dt / 0.35);
       this.stage.flash.intensity = this.flashI * 20 * (1 - (1 - (1 - this.flashT) ** 3));
     } else this.stage.flash.intensity = 0;
+    // after the Holy Hand Grenade: the warm glow lingers on the ground
+    const gl = this.glowLight;
+    if (gl && gl.t < gl.d) {
+      gl.t += dt;
+      const k = Math.sin(Math.min(1, gl.t / 0.5) * Math.PI / 2) * (1 - gl.t / gl.d) ** 1.5;
+      if (this.flashT >= 1) { this.stage.flash.position.set(gl.x, 2.5, gl.z); this.stage.flash.intensity = Math.max(this.stage.flash.intensity, 220 * k); }
+    }
+    for (const g of this.glows) {
+      g.t += dt;
+      const u = g.t / g.d, fade = u < 0.15 ? u / 0.15 : (1 - u) / 0.85;
+      // the cross rises out of the light, a little bigger as it goes
+      const cs = g.r * (0.9 + 0.5 * Math.min(1, u * 2));
+      g.cross.scale.set(cs, cs * 1.35, 1);
+      g.cross.position.y = 2 + g.r * 0.5 + u * 3;
+      g.cross.material.opacity = Math.max(0, fade);
+      g.beam.scale.set(g.r * 1.1, 16, 1);
+      g.beam.position.y = 8;
+      g.beam.material.opacity = Math.max(0, fade) * 0.7;
+      // gold sparks drift up from the glowing ground
+      if (u < 0.8) for (let i = 0; i < 3; i++) {
+        const a = rnd(0, Math.PI * 2), d = Math.sqrt(Math.random()) * g.r;
+        this.emit(g.x + Math.cos(a) * d, 0.2, g.z + Math.sin(a) * d, 0, rnd(1.2, 2.6), 0, col(Math.random() < 0.3 ? 'snow' : 'gold'), rnd(0.12, 0.25), rnd(1, 1.8), { gravity: 0.4, drag: 0.2 });
+      }
+      if (u >= 1) { for (const s of [g.cross, g.beam]) { this.root.remove(s); s.material.dispose(); } g.done = true; }
+    }
+    this.glows = this.glows.filter((g) => !g.done);
+    for (const rg of this.rings) {
+      rg.t += dt;
+      const u = Math.min(1, rg.t / 0.55);
+      rg.o.scale.setScalar(0.5 + rg.r * (1 - (1 - u) ** 3));
+      rg.o.material.opacity = 0.9 * (1 - u);
+      if (u >= 1) { this.root.remove(rg.o); rg.o.geometry.dispose(); rg.o.material.dispose(); rg.done = true; }
+    }
+    this.rings = this.rings.filter((rg) => !rg.done);
 
     // blood stains fade after 3 s, gone at 5 s
     for (const s of this.splats) {
@@ -311,3 +373,33 @@ export class Fx {
 
 const tmp = new THREE.Vector3();
 const lerp = (a, b, t) => a + (b - a) * t;
+
+// a cross of light: white at the heart, a golden halo round it
+function lightCross() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+  const g = c.getContext('2d');
+  const halo = g.createRadialGradient(128, 130, 10, 128, 130, 150);
+  halo.addColorStop(0, 'rgba(255,236,170,0.55)'); halo.addColorStop(1, 'rgba(255,200,90,0)');
+  g.fillStyle = halo; g.fillRect(0, 0, 256, 320);
+  g.shadowColor = 'rgba(255,205,90,1)';
+  for (const [blur, fill] of [[40, 'rgba(255,214,120,0.9)'], [14, 'rgba(255,250,230,1)']]) {
+    g.shadowBlur = blur; g.fillStyle = fill;
+    g.fillRect(112, 40, 32, 250);   // upright
+    g.fillRect(58, 100, 140, 32);   // crossbar
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+// a pillar of light, soft at the sides and fading upwards
+function lightBeam() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 256;
+  const g = c.getContext('2d');
+  for (let y = 0; y < 256; y++) {
+    const up = 1 - y / 256, a = (y / 256) ** 0.6;   // y=0 is the top
+    const h = g.createLinearGradient(0, 0, 64, 0);
+    h.addColorStop(0, 'rgba(255,220,140,0)'); h.addColorStop(0.5, `rgba(255,246,215,${0.85 * a * (0.3 + 0.7 * (1 - up))})`); h.addColorStop(1, 'rgba(255,220,140,0)');
+    g.fillStyle = h; g.fillRect(0, y, 64, 1);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
