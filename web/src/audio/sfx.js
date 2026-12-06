@@ -93,8 +93,18 @@ export class Sfx {
     return p;
   }
 
-  // speaks `key`: a shown text with a recording, or a file name; false if there is none
-  async speak(key, volume = 1) {
+  // the music steps back while someone speaks (duck: to this share of its volume)
+  duck(on, share = 0.25) {
+    if (!this.ctx) return;
+    const g = this.musicBus.gain, now = this.ctx.currentTime, full = this.musicVolume * this.musicGain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.setTargetAtTime(on ? full * share : full, now, on ? 0.12 : 0.5);
+  }
+
+  // speaks `key`: a shown text with a recording, or a file name; false if there is none.
+  // duck: the music goes quiet meanwhile (the opening lines)
+  async speak(key, volume = 1, { duck = false } = {}) {
     if (!this.ctx) return false;
     await this.loadVoices();
     const file = this.voiceIndex[key] || (/^[a-z_0-9]+$/.test(key) ? key : null);
@@ -106,7 +116,8 @@ export class Sfx {
     s.buffer = clip;
     g.gain.value = volume * this.voiceVolume;
     s.connect(g); g.connect(this.sfxBus);
-    s.onended = () => { this.speaking = false; };
+    s.onended = () => { this.speaking = false; if (duck) this.duck(false); };
+    if (duck) this.duck(true);
     s.start();
     return true;
   }

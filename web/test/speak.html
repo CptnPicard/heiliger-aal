@@ -17,6 +17,8 @@ try {
   sfx.onEvent({ t: 'voice', name: 'monk_count', x: 3, z: 0 }, 0);
   await new Promise((r) => setTimeout(r, 300));
   log('voice-Event spricht: ' + sfx.speaking);
+  sfx.duck(true); await new Promise((r) => setTimeout(r, 600)); log('Musik leise: ' + (sfx.musicBus.gain.value / (sfx.musicVolume * sfx.musicGain)).toFixed(2));
+  sfx.duck(false); await new Promise((r) => setTimeout(r, 2500)); log('Musik wieder: ' + (sfx.musicBus.gain.value / (sfx.musicVolume * sfx.musicGain)).toFixed(2));
   log('FERTIG');
 } catch (e) { log('FEHLER ' + e); }
 </script>

@@ -28,6 +28,7 @@ Deploy: render.yaml (Render.com, nur Python).
   Test: `?play&scene=wallplan&skip=1&at=-30,8,26` (`&build` lässt los)
 - Ganze Wehranlage ansehen: `?play&scene=fort&skip=60&at=-30,12,28` (Ring mit Toren und Türmen)
 - Teststart mit Heer: `?play&scene=army` — 10 Einheiten und 5 fertige Gebäude (`&n=16`, `&foe=10`, `&foeb`)
+- Bot-Verteidigung: `?play&scene=raid&skip=60` — Ritter überfallen die Bot-Basis, Log zeigt, ob er zu Hilfe kommt (bot.js `guard`)
 - Siegbildschirm ansehen: `?play&scene=win&skip=1` (`&lose` für die Niederlage)
 - Heilige Handgranate: `?play&scene=grenade&at=-30,0,30` Mönch gegen Gegnerhaufen (`&again` immer wieder, `&fast` Hasen/Reiter greifen ihn an, `&no` nur der Effekt; headless `&drive`). Wer im Radius steht, stirbt sofort und fliegt (sim `areaDamage` oneHit → `die` mit `fling` → actors `flingAway`); Ritter-Hieb: `?play&scene=blow&k=0.7&at=-22,0,7`
 - `?net=host&name=A` / `?net=join&name=B` eröffnet bzw. betritt automatisch ein Online-Spiel

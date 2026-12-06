@@ -112,7 +112,7 @@ export class Army {
   muster(t, recall) {
     const castle = this.sim.castles[t];
     if (!castle) return;
-    const ranks = this.sim.units.filter((u) => u.team === t && !u.dead && !u.marching && !u.manual);
+    const ranks = this.sim.units.filter((u) => u.team === t && !u.dead && !u.marching && !u.manual && !u.defending);
     ranks.sort((a, b) => (a.def.rank - b.def.rank) || (this.joinedAt(a) - this.joinedAt(b)));
     const ahead = Grid.ahead(castle.x);
     const f = this.formation[t];

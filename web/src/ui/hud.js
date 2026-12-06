@@ -144,10 +144,12 @@ export class Hud {
     };
     await wait(600);
     const sfx = this.game.sfx;
+    sfx.duck(true);   // the music steps back for both lines
     sfx.speak('en_start');
     await line('Engländer:  „Gebt uns den Heiligen Gral!“', 'var(--blue)', 2.4);
     sfx.speak('fr_start');
     await line('Franzosen:  „Die wollen einen Aaal … Ihr Scheiß Engländer!“', 'var(--red)', 5.9);
+    sfx.duck(false);
   }
 
   notice(text, color = 'enemy') {

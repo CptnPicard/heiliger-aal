@@ -39,6 +39,7 @@ export class Unit {
     this.anchor = [x, z];
     this.marching = false;
     this.manual = false;   // led by the player's own hand (see army.js)
+    this.defending = false; // the bot sent it after intruders in its half (bot.js guard)
     this.cooldown = rand() * def.interval;
     this.retarget = 0;
     this.repath = 0;
@@ -85,6 +86,7 @@ export class Unit {
   // off to the enemy Haupthaus, for good
   march() {
     this.marching = true;
+    this.defending = false;
     const foe = this.sim.castles[opponent(this.team)];
     if (foe) this.commandAttackMove(foe.x, foe.z);
   }
@@ -98,6 +100,7 @@ export class Unit {
   // to its place in the formation on the Sammelplatz, and stay there
   rally(x, z) {
     this.marching = false;
+    this.defending = false;
     this.commandMove(x, z);
   }
 

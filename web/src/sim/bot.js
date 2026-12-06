@@ -19,9 +19,12 @@ export class Bot {
     this.step = 0;
     this.wave = 0;
     this.firstWave = 6; this.waveGrowth = 2; this.maxWave = 16; this.regroupAt = 2;
+    this.guardTimer = 0;
   }
 
   update(dt) {
+    this.guardTimer -= dt;
+    if (this.guardTimer <= 0) { this.guardTimer = 1; this.guard(); }
     this.timer -= dt;
     if (this.timer > 0) return;
     this.timer = 4;
@@ -44,6 +47,25 @@ export class Bot {
     } else if (n <= this.regroupAt) {
       army.set(this.team, 'gather');
       army.setFormation(this.team, Formations[Math.floor(Math.random() * 3)]); // a new idea for the next wave
+    }
+  }
+
+  // enemies in our half (e.g. pulling down our buildings): those at home go
+  // after them; once they are gone, back to the Sammelplatz (army.muster)
+  guard() {
+    const sim = this.sim, team = this.team;
+    if (sim.castles[team].dead || sim.over) return;
+    const intruders = sim.units.filter((u) => u.team !== team && !u.dead && Grid.inHalf(team, Grid.cellOf(u.x, u.z)[0]));
+    for (const u of sim.units) {
+      if (u.team !== team || u.dead || u.marching || u.manual) continue;
+      if (!intruders.length) { u.defending = false; continue; }
+      let near = null, best = Infinity;
+      for (const e of intruders) {
+        const d = (e.x - u.x) ** 2 + (e.z - u.z) ** 2;
+        if (d < best) { best = d; near = e; }
+      }
+      const going = u.defending && u.order === 'attackMove' && Math.hypot(u.orderPoint[0] - near.x, u.orderPoint[1] - near.z) < 3;
+      if (!going && !u.target) { u.defending = true; u.commandAttackMove(near.x, near.z); }
     }
   }
 
