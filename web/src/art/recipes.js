@@ -9,6 +9,7 @@
 // PaperArt.cs (Assets/Editor) and can be ported the same way when needed.
 
 import { Colors as C, Px, hex, circ, ell, box, cap, poly, dist, clamp01, cracks } from './painter.js';
+import { FortRecipes } from './fort.js';
 
 const frac = (x) => x - Math.floor(x);
 const add = (a, b) => [a[0] + b[0], a[1] + b[1]];
@@ -251,6 +252,9 @@ export const Recipes = {
     s.fill((p) => poly(p, shard), C.Gold, (p) => (p[0] > 20 ? 0.45 : 0.1), 60, 3.5);
     s.ink((p) => cap(p, [20, 4], [20, 66], 0.8));
   } },
+
+  // the fortification kit (wall, corner post, gatehouse, tower): see fort.js
+  ...FortRecipes,
 };
 
 function prophetArm(s, staff) {

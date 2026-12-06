@@ -84,10 +84,13 @@ export class Sim {
     this.navDirty = false;
     const obs = [];
     for (const c of this.castles) if (!c.dead) obs.push({ x: c.x, z: c.z, half: CastleDef.footprint / 2, team: c.team });
+    // Buildings block their whole squares, not just what their picture covers:
+    // else a wall line that runs into a building (or a gold vein) leaves a slit
+    // beside it, which units try to squeeze through (and get stuck in).
     for (const b of this.buildings)
-      if (b.def.footprint > 0) obs.push({ x: b.x, z: b.z, half: b.def.footprint / 2, team: b.team });
+      if (b.def.footprint > 0) obs.push({ x: b.x, z: b.z, half: b.half, team: b.team });
       else if (b.def.kind === 'Gate') obs.push({ x: b.x, z: b.z, half: Cell / 2, team: b.team, gate: true });
-    for (const d of this.deposits) if (!d.mine) obs.push({ x: d.x, z: d.z, half: 1.5, round: true });
+    for (const d of this.deposits) if (!d.mine) obs.push({ x: d.x, z: d.z, half: Cell });
     this.nav.rebuild(obs);
   }
 
@@ -101,8 +104,10 @@ export class Sim {
         const b = us[j];
         if (b.dead) continue;
         const dx = b.x - a.x, dz = b.z - a.z;
-        // the pictures are wider than the bodies: keep a little room between them
-        const r = (a.def.radius + b.def.radius) * 1.4;
+        // the pictures are wider than the bodies: keep a little room between them;
+        // friends on the move squeeze closer (through gates and other narrows)
+        const flowing = a.team === b.team && !a.stopped && !b.stopped;
+        const r = (a.def.radius + b.def.radius) * (flowing ? 1 : 1.4);
         const d2 = dx * dx + dz * dz;
         if (d2 >= r * r) continue;
         const d = Math.sqrt(d2) || 0.01;
@@ -335,6 +340,29 @@ export class Sim {
   }
 
   // a wall line: walls, gates and towers
+  // A row of wall the player drags out, checked square by square in order as if
+  // the ones before were already built (walls may only continue an end), and
+  // what it costs. cells: [[cx, cz], ...] → [{ cx, cz, x, z, ok, reason }, ...]
+  planWall(team, cells) {
+    const def = Buildings.find((d) => d.kind === 'Wall'), g = this.grid, placed = [], out = [];
+    let gold = this.gold[team];
+    for (const [cx, cz] of cells) {
+      const [x, z] = Grid.center(cx, cz);
+      const spot = this.check(def, team, x, z);
+      let ok = spot.ok, reason = spot.reason;
+      if (ok && gold < def.gold) { ok = false; reason = 'Zu wenig Gold'; }
+      if (ok) {
+        gold -= def.gold;
+        const i = cz * W + cx;
+        placed.push([i, g.cells[i]]);
+        g.cells[i] = { def, team, ready: true, planned: true };   // only for the checks that follow
+      }
+      out.push({ cx, cz, x, z, ok, reason });
+    }
+    for (const [i, was] of placed.reverse()) g.cells[i] = was;
+    return out;
+  }
+
   isWallish(b, team) { return b && b.team === team && (b.def.kind === 'Wall' || b.def.kind === 'Gate' || b.def.kind === 'Tower'); }
 
   // A new piece of wall stands free or continues the end of a wall: walls
@@ -381,6 +409,8 @@ export class Sim {
       trainTime: 0, trainBlocked: false, cooldown: 0, lastTaunt: -99,
     };
     Object.defineProperty(b, 'ready', { get() { return !this.building && !this.dead; } });
+    // the square it blocks for walking (see rebuildNav); distances to it are measured to this square
+    b.half = Math.max(def.footprint, spot.cells * Cell) / 2;
     // doors face the road
     const dir = Math.abs(b.z) > 3 ? [0, -Math.sign(b.z)] : [-Math.sign(b.x || 1), 0];
     const foot = def.kind === 'Mine' ? 4.0 : def.cells === 1 ? 3.0 : 4.4;
@@ -491,7 +521,9 @@ export class Sim {
     const target = this.nearest(b.x, b.z, opponent(b.team), b.def.range + b.radius, { structures: false });
     if (!target) return;
     b.cooldown = b.def.interval;
-    this.fire(b.x + 0.4, 5.3, b.z, target, b.def.damage, b.team);
+    // arrows do little against a catapult's timber: towers alone can't stop a siege
+    const dmg = b.def.damage * (target.kind === 'Catapult' ? b.def.vsCatapult ?? 1 : 1);
+    this.fire(b.x + 0.4, 5.3, b.z, target, dmg, b.team);
     this.sfx('thunk', b.x, b.z, 0.5, 0.05);
     if (b.team === 1 && this.time - b.lastTaunt > 60 && this.time >= (this.nextSay || 0) && rand() < 0.2) {
       b.lastTaunt = this.time;

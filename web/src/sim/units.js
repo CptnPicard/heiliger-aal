@@ -9,6 +9,7 @@
 
 import { opponent, counter } from '../content.js';
 import { Grid } from './grid.js';
+import { Inflate } from './nav.js';
 
 const rand = Math.random;
 const pick = (a) => a[Math.floor(rand() * a.length)];
@@ -37,6 +38,7 @@ export class Unit {
     this.target = null;
     this.anchor = [x, z];
     this.marching = false;
+    this.manual = false;   // led by the player's own hand (see army.js)
     this.cooldown = rand() * def.interval;
     this.retarget = 0;
     this.repath = 0;
@@ -226,8 +228,18 @@ export class Unit {
         let dx = this.x - t.x, dz = this.z - t.z;
         const l = Math.hypot(dx, dz) || 1;
         if (l < 0.1) { dx = 1; dz = 0; }
-        const r = t.radius + this.def.range * 0.6;
-        this.setDestination(t.x + dx / l * r, t.z + dz / l * r, true);
+        if (t.half) {
+          // a building: the nearest point of its square, a step out
+          const px = t.x + Math.max(-t.half, Math.min(t.half, dx)), pz = t.z + Math.max(-t.half, Math.min(t.half, dz));
+          let ox = this.x - px, oz = this.z - pz;
+          const ol = Math.hypot(ox, oz);
+          if (ol < 0.05) { ox = dx / l; oz = dz / l; } else { ox /= ol; oz /= ol; }
+          const out = Inflate + Math.min(0.3, this.def.range * 0.4);
+          this.setDestination(px + ox * out, pz + oz * out, true);
+        } else {
+          const r = t.radius + this.def.range * 0.6;
+          this.setDestination(t.x + dx / l * r, t.z + dz / l * r, true);
+        }
       }
     }
   }
@@ -267,7 +279,12 @@ export class Unit {
     if (!this.stopped && p && p.i < p.points.length) {
       let [tx, tz] = p.points[p.i];
       let d = dist(this.x, this.z, tx, tz);
-      while (d < 0.25 && p.i < p.points.length - 1) {
+      // on to the next point once this one is reached, or once it is near and
+      // the next one is in plain sight: in a crowd (at a gate) several units
+      // can't all stand on the same point, and would push each other forever
+      const nav = this.sim.nav;
+      const onward = () => d < 0.25 || (d < 1.2 && nav.clear(this.team, this.x, this.z, p.points[p.i + 1][0], p.points[p.i + 1][1]));
+      while (p.i < p.points.length - 1 && onward()) {
         p.i++;
         [tx, tz] = p.points[p.i];
         d = dist(this.x, this.z, tx, tz);
@@ -327,7 +344,8 @@ export class Unit {
     this.sim.hurt(t, this.damageAgainst(t), { by: this });
     this.sim.sfx('clank', this.x, this.z, 0.45);
     this.say(this.def.attackLines);
-    this.sim.emit({ t: 'anim', id: this.id, a: 'lunge' });
+    this.sim.emit({ t: 'anim', id: this.id, a: k === 'Rider' ? 'charge' : 'lunge' });
+    if (k === 'Rider') this.sim.sfx('clop', this.x, this.z, 0.4, 0.1);
     if (k === 'BlackKnight' && t.dead && !t.structure) this.say(this.def.tauntLines, 0.5);
   }
 
@@ -442,6 +460,7 @@ export class Unit {
     this.sim.emit({ t: 'team', id: this.id, team });
     this.stop();
     this.marching = false;
+    this.manual = false;
     this.sim.army.enlist(this);
   }
 
@@ -465,6 +484,10 @@ export class Unit {
 export function dist(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
 
 // distance from (x, z) to the edge of something's footprint
-export function edge(h, x, z) { return Math.max(0, Math.hypot(h.x - x, h.z - z) - h.radius); }
+// how far (x, z) is from the outside of h: a building's blocked square, else its circle
+export function edge(h, x, z) {
+  if (h.half) return Math.hypot(Math.max(0, Math.abs(x - h.x) - h.half), Math.max(0, Math.abs(z - h.z) - h.half));
+  return Math.max(0, Math.hypot(h.x - x, h.z - z) - h.radius);
+}
 
 export { Grid };

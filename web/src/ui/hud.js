@@ -86,7 +86,7 @@ export class Hud {
       b.className = 'btn toggle form gold';
       b.dataset.form = f;
       b.title = names[f];
-      b.innerHTML = `<span class="badge">${i + 3}</span>${formationDots(f)}`;
+      b.innerHTML = `<span class="badge">${i + 7}</span>${formationDots(f)}`;
       forms.appendChild(b);
     });
     for (const b of document.querySelectorAll('#army .toggle'))
@@ -118,10 +118,14 @@ export class Hud {
     const t = $('endTitle');
     t.textContent = won ? 'DER AAL IST UNSER!' : 'SIE IST EINE EX-BURG.';
     t.style.color = won ? 'var(--ochre)' : 'var(--rubric)';
+    t.style.fontSize = won ? '' : '100px'; // the longer defeat line fits on one line
     $('endSub').textContent = won ? `Das Haupthaus der ${this.game.foeName()} liegt in Trümmern. Halleluja!`
       : 'Hinüber. Ganz und gar. Da hilft auch kein Rütteln mehr.';
     $('endStats').textContent = `Zeit ${clock(sim.time)}   ·   Besiegte Feinde: ${sim.kills[me]}   ·   Gebäude gebaut: ${sim.built[me]}`;
     t.animate([{ transform: 'scale(0)' }, { transform: 'scale(1.1)', offset: 0.7 }, { transform: 'scale(1)' }], { duration: 350, easing: 'ease-out' });
+    const eel = $('endEel');
+    eel.classList.toggle('hidden', !won);
+    if (won) eel.animate([{ opacity: 0, translate: '0 120px' }, { opacity: 1, translate: '0 0' }], { duration: 600, easing: 'ease-out' });
     this.flash(won ? '#f3ead3' : '#C8463D', 0.45, 120);
   }
 
@@ -279,9 +283,11 @@ export class Hud {
     const g = this.game, sim = g.sim, me = g.me;
     const now = performance.now() / 1000;
     $('notice').style.opacity = Math.max(0, Math.min(1, (this.noticeUntil - now) / 0.4));
+    // the eel wriggles (on the title, and over the banner when we have won)
+    const wriggle = `translate(${Math.sin(now * 0.6) * 18}px, ${-Math.sin(now * 2.3) * 7}px) rotate(${-Math.sin(now * 1.7) * 2.5}deg) scale(${1 + Math.sin(now * 2.9) * 0.015}, ${1 - Math.sin(now * 2.9) * 0.02})`;
+    if (g.state === 'over') $('endEel').style.transform = wriggle;
     if (g.state === 'title') {
-      const eel = $('eel');
-      eel.style.transform = `translate(${Math.sin(now * 0.6) * 18}px, ${-Math.sin(now * 2.3) * 7}px) rotate(${-Math.sin(now * 1.7) * 2.5}deg) scale(${1 + Math.sin(now * 2.9) * 0.015}, ${1 - Math.sin(now * 2.9) * 0.02})`;
+      $('eel').style.transform = wriggle;
       return;
     }
     if (!sim) return;
@@ -298,7 +304,9 @@ export class Hud {
     $('hint').textContent = g.input.hint || '';
 
     for (const b of document.querySelectorAll('#army .toggle')) {
-      const on = b.dataset.stance ? sim.army.stance[me] === b.dataset.stance : sim.army.formation[me] === b.dataset.form;
+      const sel = g.input.selection.length;
+      const on = b.dataset.stance ? !sel && sim.army.stance[me] === b.dataset.stance
+        : (sel ? g.input.groupForm : sim.army.formation[me]) === b.dataset.form;
       b.classList.toggle('on', on);
     }
     this.updateCard();
@@ -348,6 +356,9 @@ export class Hud {
     if (!h && !dep) { info.classList.add('hidden'); return; }
     info.classList.remove('hidden');
     let name = '', sub = '', status = '', icon = null, progress = -1, queue = null;
+    const sel = g.input.selection;
+    info.classList.toggle('group', sel.length > 1);
+    if (sel.length > 1) { this.updateGroup(sel); return; }
     if (h) {
       sub = g.sideName(h.team);
       if (h.type === 'castle') {
@@ -370,7 +381,7 @@ export class Hud {
         }
       } else {
         name = h.def.name; icon = h.def.icon;
-        status = (h.order === 'attack' || h.target ? 'Kämpft' : h.marching ? `Marschiert auf die ${g.sideName(opponent(h.team))}` : 'Bereit')
+        status = (h.order === 'attack' || h.target ? 'Kämpft' : h.manual ? (h.order === 'move' ? 'Unterwegs (dein Befehl)' : 'Hält die Stellung (dein Befehl)') : h.marching ? `Marschiert auf die ${g.sideName(opponent(h.team))}` : 'Bereit')
           + `\nSchaden ${Math.round(h.damage)} · Reichweite ${round1(h.def.range)}`;
       }
     } else {
@@ -383,9 +394,10 @@ export class Hud {
     const img = info.querySelector('.portrait img');
     const src = `assets/icons/${icon}.png`;
     if (img.getAttribute('src') !== src) img.setAttribute('src', src);
-    $('infoHpBar').classList.toggle('hidden', !h);
-    $('infoHp').classList.toggle('hidden', !h);
-    if (h) {
+    const one = h && sel.length <= 1;
+    $('infoHpBar').classList.toggle('hidden', !one);
+    $('infoHp').classList.toggle('hidden', !one);
+    if (one) {
       const fill = $('infoHpBar').firstChild;
       fill.style.width = `calc(${(h.hp / h.max) * 100}% + 8px)`;
       fill.style.filter = h.team === 0 ? 'hue-rotate(180deg) saturate(1.2)' : 'hue-rotate(-40deg) saturate(1.6)';
@@ -395,6 +407,32 @@ export class Hud {
     if (progress >= 0) $('infoProgress').firstChild.style.width = `calc(${progress * 100}% + 8px)`;
     $('infoQueue').classList.toggle('hidden', !queue);
     if (queue) $('infoQueue').firstChild.src = `assets/icons/${queue}.png`;
+  }
+
+  // several units selected: per kind its picture, how many are selected, and
+  // the number key that selects all of that kind (kinds we have none of: faint)
+  updateGroup(sel) {
+    const g = this.game, me = g.me;
+    if (!this.groupTiles) {
+      this.groupTiles = Units.map((d, k) => {
+        const t = document.createElement('div');
+        t.className = 'gtile';
+        t.title = d.name;
+        t.innerHTML = `<div class="slot"><img alt="" src="assets/icons/${d.icon}.png"></div><span class="key">${k + 1}</span><span class="count"></span>`;
+        t.addEventListener('pointerdown', (e) => { e.stopPropagation(); g.input.selectKind(k, e.shiftKey); });
+        $('groupTiles').appendChild(t);
+        return t;
+      });
+    }
+    $('groupTitle').textContent = `${sel.length} Einheiten ausgewählt`;
+    Units.forEach((d, k) => {
+      const n = sel.filter((u) => u.def === d).length;
+      const all = g.sim.units.filter((u) => u.team === me && !u.dead && u.def === d).length;
+      const t = this.groupTiles[k];
+      t.classList.toggle('none', n === 0);
+      t.style.display = all ? '' : 'none';
+      t.querySelector('.count').textContent = n < all ? `${n}/${all}` : `×${n}`;
+    });
   }
 
   updateMinimap() {

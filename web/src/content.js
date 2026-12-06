@@ -14,33 +14,34 @@ export const Economy = {
 };
 
 // Units are sent out for free by their production building, every trainTime s.
-//   hp, damage, structMult (damage factor against buildings), interval (s between
+//   hp, damage, structMult (damage factor against buildings: small for all but the
+//   catapult, so that walls hold until catapults come), interval (s between
 //   attacks), range, aggro (how far it notices enemies), speed (m/s),
 //   radius (body, m), scale (picture size).
 export const Units = [
   { id: 'rabbit', name: 'Weißer Hase', blurb: 'Flink, flauschig und gemeingefährlich. Beißt in alles.',
     template: 'Rabbit', icon: 'Unit_Rabbit', trainTime: 27, kind: 'Rabbit', rank: 2,
-    hp: 54, damage: 10, structMult: 0.8, interval: 0.65, range: 0.9, aggro: 7, speed: 5.2, radius: 0.32, scale: 1.15,
+    hp: 54, damage: 10, structMult: 0.15, interval: 0.65, range: 0.9, aggro: 7, speed: 5.2, radius: 0.32, scale: 1.15,
     attackLines: ['knabber', 'knabber knabber'] },
   { id: 'rider', name: 'Steckenpferd-Reiter', blurb: 'Reiter ohne Pferd. Schnell, und man hört sie von Weitem.',
     template: 'HobbyRider', icon: 'Unit_HobbyRider', trainTime: 40, kind: 'Rider', rank: 1,
-    hp: 120, damage: 13, structMult: 1.4, interval: 0.8, range: 1.2, aggro: 7, speed: 6.5, radius: 0.36, scale: 1.25,
+    hp: 120, damage: 13, structMult: 0.25, interval: 0.8, range: 1.2, aggro: 7, speed: 6.5, radius: 0.36, scale: 1.25,
     rideLines: ['klapp klapp', 'klapp klapp klapp'] },
   { id: 'knight', name: 'Schwarzer Ritter', blurb: 'Sehr zäh. Gibt nie auf, auch nicht ohne Arme.',
     template: 'BlackKnight', icon: 'Unit_BlackKnight', trainTime: 60, kind: 'BlackKnight', rank: 0,
-    hp: 272, damage: 18, structMult: 2, interval: 1.1, range: 1.3, aggro: 6.5, speed: 3.2, radius: 0.4, scale: 1.3,
+    hp: 272, damage: 18, structMult: 0.4, interval: 1.1, range: 1.3, aggro: 6.5, speed: 3.2, radius: 0.4, scale: 1.3,
     woundLines: ['Nur ein Kratzer!', 'Nur eine Fleischwunde!'], tauntLines: ['Komm zurück, du Feigling!'] },
   { id: 'monk', name: 'Granatenmönch', blurb: 'Zählt bis drei (ungefähr). Flächenschaden.',
     template: 'GrenadeMonk', icon: 'Unit_GrenadeMonk', trainTime: 54, kind: 'Monk', rank: 4,
-    hp: 96, damage: 70, structMult: 2.6, interval: 5, range: 7, aggro: 9, speed: 3, radius: 0.38, scale: 1.25,
+    hp: 96, damage: 70, structMult: 0.5, interval: 5, range: 7, aggro: 9, speed: 3, radius: 0.38, scale: 1.25,
     blastRadius: 3.2, flightTime: 1.1 },
   { id: 'catapult', name: 'Katapult', blurb: 'Einzige echte Waffe gegen Türme und Mauern. Manchmal fliegt eine Kuh.',
     template: 'Catapult', icon: 'Unit_Catapult', trainTime: 80, kind: 'Catapult', rank: 5,
-    hp: 208, damage: 42, structMult: 4, interval: 5.5, range: 10, aggro: 11, speed: 2.3, radius: 0.75, scale: 1.1,
+    hp: 208, damage: 42, structMult: 6, interval: 5.5, range: 10, aggro: 11, speed: 2.3, radius: 0.75, scale: 1.1,
     blastRadius: 2.2, cowChance: 0.12 },
   { id: 'prophet', name: 'Prophet', blurb: 'Predigt feindliche Truppen auf deine Seite.',
     template: 'Prophet', icon: 'Unit_Prophet', trainTime: 75, kind: 'Prophet', rank: 3,
-    hp: 112, damage: 11, structMult: 2, interval: 9, range: 6, aggro: 8, speed: 3, radius: 0.36, scale: 1.25,
+    hp: 112, damage: 11, structMult: 0.2, interval: 9, range: 6, aggro: 8, speed: 3, radius: 0.36, scale: 1.25,
     prayerSeconds: 1.6, sermonLines: ['Gesegnet seien die Käsemacher!'] },
 ];
 
@@ -86,12 +87,12 @@ export const Buildings = [
   { id: 'chapel', name: 'Kapelle', blurb: every(3), template: 'Kapelle', icon: 'Building_Kapelle',
     kind: 'Production', trains: 3, gold: 200, buildTime: 27, hp: 500, radius: 2.8, cells: 2, footprint: 4.4 },
   { id: 'workshop', name: 'Werkstatt', blurb: every(4), template: 'Werkstatt', icon: 'Building_Werkstatt',
-    kind: 'Production', trains: 4, gold: 260, buildTime: 33, hp: 500, radius: 2.8, cells: 2, footprint: 4.4 },
+    kind: 'Production', trains: 4, gold: 400, buildTime: 33, hp: 500, radius: 2.8, cells: 2, footprint: 4.4 },
   { id: 'starstable', name: 'Sternenstall', blurb: every(5), template: 'Sternenstall', icon: 'Building_Sternenstall',
     kind: 'Production', trains: 5, gold: 260, buildTime: 33, hp: 450, radius: 2.8, cells: 2, footprint: 4.4 },
   { id: 'tower', name: 'Wachturm', blurb: 'Schießt auf Feinde in der Nähe. Frei oder in eine eigene Mauer gesetzt.',
-    template: 'Wachturm', icon: 'Building_Wachturm', kind: 'Tower', gold: 600, buildTime: 18, hp: 900, radius: 1.9, cells: 1, footprint: 3.0,
-    siegeOnly: 0.3, range: 11, interval: 1.5, damage: 22 },
+    template: 'Wachturm', icon: 'Building_Wachturm', kind: 'Tower', gold: 320, buildTime: 18, hp: 900, radius: 1.9, cells: 1, footprint: 3.0,
+    siegeOnly: 0.3, range: 11, interval: 1.5, damage: 22, vsCatapult: 0.3 },
   { id: 'wall', name: 'Mauer', blurb: 'Ein Feld Mauer. Ziehen baut eine ganze Reihe. Feinde müssen sie einreißen.',
     template: 'Mauer', icon: 'Building_Mauer', kind: 'Wall', gold: 10, buildTime: 2, hp: 380, radius: 1.6, cells: 1, footprint: 3.0, siegeOnly: 0.6 },
   { id: 'gate', name: 'Tor', blurb: 'In eine eigene Mauer setzen. Nur eigene Truppen kommen durch.',

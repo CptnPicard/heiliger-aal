@@ -10,6 +10,9 @@
 // New units join whatever their side is doing. Units once sent off stay on
 // the attack when the order goes back to gather: only those still at home
 // (and new ones) gather.
+// The player can also lead units by hand (RTS style: select, right click):
+// those are `manual` and the army leaves them alone until the next
+// Sammeln/Angriff, which takes everybody back.
 
 import { opponent } from '../content.js';
 import { Grid, RallyNear, RallyFar, RallyHalf } from './grid.js';
@@ -36,7 +39,14 @@ export class Army {
   }
 
   set(t, s) {
-    if (this.stance[t] === s) return;
+    // everybody led by hand comes back to the army
+    const back = this.sim.units.filter((u) => u.team === t && u.manual && !u.dead);
+    for (const u of back) u.manual = false;
+    if (this.stance[t] === s) {
+      if (s === 'attack') for (const u of back) u.march();
+      else this.muster(t, false);
+      return;
+    }
     this.stance[t] = s;
     if (s === 'attack') {
       for (const u of this.sim.units) if (u.team === t && !u.dead) u.march();
@@ -102,7 +112,7 @@ export class Army {
   muster(t, recall) {
     const castle = this.sim.castles[t];
     if (!castle) return;
-    const ranks = this.sim.units.filter((u) => u.team === t && !u.dead && !u.marching);
+    const ranks = this.sim.units.filter((u) => u.team === t && !u.dead && !u.marching && !u.manual);
     ranks.sort((a, b) => (a.def.rank - b.def.rank) || (this.joinedAt(a) - this.joinedAt(b)));
     const ahead = Grid.ahead(castle.x);
     const f = this.formation[t];
@@ -121,6 +131,55 @@ export class Army {
         } else u.faceTo(ahead, 0);
       }
     }
+  }
+
+  // ------------------------------------------------------------------ by hand
+  // the player's own units among `ids`; they now follow only the player
+  take(t, ids) {
+    const want = new Set(ids);
+    const units = this.sim.units.filter((u) => u.team === t && !u.dead && want.has(u.id));
+    for (const u of units) { u.manual = true; u.marching = false; }
+    return units;
+  }
+
+  // walk there, in formation `f`, facing the way they go
+  moveGroup(t, ids, x, z, f) {
+    const units = this.take(t, ids);
+    if (!units.length) return;
+    const [cx, cz] = centre(units);
+    let dx = x - cx, dz = z - cz, l = Math.hypot(dx, dz);
+    if (l < 1) { dx = -Math.sign(this.sim.castles[t].x) || 1; dz = 0; l = 1; }
+    this.formUp(units, f || this.formation[t], x, z, dx / l, dz / l);
+  }
+
+  // stand in formation `f` where they are, facing the enemy
+  formGroup(t, ids, f) {
+    const units = this.take(t, ids);
+    if (!units.length) return;
+    const [cx, cz] = centre(units);
+    this.formUp(units, f, cx, cz, Grid.ahead(this.sim.castles[t].x), 0);
+  }
+
+  // all of them at one enemy (unit, building or Haupthaus)
+  attackWith(t, ids, targetId) {
+    const target = this.sim.all.find((h) => h.id === targetId && !h.dead && h.team !== t);
+    if (!target) return;
+    for (const u of this.take(t, ids)) u.commandAttack(target);
+  }
+
+  formUp(units, f, x, z, dx, dz) {
+    const ranks = [...units].sort((a, b) => (a.def.rank - b.def.rank) || (this.joinedAt(a) - this.joinedAt(b)));
+    let slots;
+    if (f === 'chaos') {
+      const r = 1.4 * Math.sqrt(ranks.length) + 0.8;
+      slots = ranks.map((u) => [(noise(this.joinedAt(u), 1) - 0.5) * 2 * r, (noise(this.joinedAt(u), 2) - 0.5) * 2 * r]);
+    } else slots = this.layout(f, ranks);
+    // around the middle of the formation
+    const ma = slots.reduce((s, p) => s + p[0], 0) / slots.length, ms = slots.reduce((s, p) => s + p[1], 0) / slots.length;
+    ranks.forEach((u, k) => {
+      const a = slots[k][0] - ma, s = slots[k][1] - ms;
+      u.commandMove(x + dx * a - dz * s, z + dz * a + dx * s);
+    });
   }
 
   // each unit's place, in the order of `ranks` (front to back):
@@ -162,6 +221,12 @@ export class Army {
       out.push([firstRow - rowOf[k] * gap, (colOf[k] - (rowSize[rowOf[k]] - 1) * 0.5) * side * (f === 'spearhead' ? 2 : 1)]);
     return out;
   }
+}
+
+function centre(units) {
+  let x = 0, z = 0;
+  for (const u of units) { x += u.x; z += u.z; }
+  return [x / units.length, z / units.length];
 }
 
 // a steady pseudo-random 0..1 per unit and purpose

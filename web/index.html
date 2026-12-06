@@ -32,8 +32,8 @@
 
   <div id="army" class="bl panel">
     <div class="row">
-      <button class="btn toggle stance ally" data-stance="gather"><span class="badge">1</span><img src="assets/icons/Cmd_Rally.png" alt="">Sammeln</button>
-      <button class="btn toggle stance enemy" data-stance="attack"><span class="badge">2</span><img src="assets/icons/Cmd_Attack.png" alt="">Angriff!</button>
+      <button class="btn toggle stance ally" data-stance="gather"><span class="badge">G</span><img src="assets/icons/Cmd_Rally.png" alt="">Sammeln</button>
+      <button class="btn toggle stance enemy" data-stance="attack"><span class="badge">T</span><img src="assets/icons/Cmd_Attack.png" alt="">Angriff!</button>
     </div>
     <div class="row" id="forms"></div>
   </div>
@@ -45,6 +45,12 @@
     <div id="infoStatus"></div>
     <div id="infoProgress" class="bar hidden"><i style="filter: sepia(1) saturate(3)"></i></div>
     <div id="infoQueue" class="slot hidden"><img alt=""></div>
+    <!-- several units selected: a tile per kind, with the number key that selects it -->
+    <div id="group">
+      <div id="groupTitle"></div>
+      <div id="groupTiles"></div>
+      <div id="groupHelp"><span class="key">1</span>–<span class="key">6</span> alle einer Art · <span class="key">0</span> alle</div>
+    </div>
   </div>
 
   <div id="tip" class="br panel hidden">
@@ -93,6 +99,7 @@
   <div class="dim" style="background: rgba(59,41,25,.5)"></div>
   <div id="endSheet" class="cc banner">
     <div id="endTitle"></div><div id="endSub"></div><div id="endStats"></div>
+    <img id="endEel" src="assets/ui/Titel_Aal.png" alt="">
     <button id="againBtn" class="btn tint-ally">Nochmal (R)</button>
   </div>
 </div>

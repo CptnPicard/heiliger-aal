@@ -8,7 +8,7 @@
 export const Res = 0.5;
 export const MinX = -78, MaxX = 78, MinZ = -22.5, MaxZ = 22.5;
 export const NX = Math.round((MaxX - MinX) / Res), NZ = Math.round((MaxZ - MinZ) / Res);
-const Inflate = 0.35; // keeps bodies off the walls
+export const Inflate = 0.35; // keeps bodies off the walls
 
 export class Nav {
   constructor() {

@@ -170,7 +170,7 @@ function snapshot(sim) {
     c: sim.castles.map((c) => [r2(c.hp), c.dead ? 1 : 0]),
     d: sim.deposits.map((d) => d.amount),
     u: sim.units.filter((u) => !u.dead).map((u) => [u.id, Units.indexOf(u.def), u.team, r2(u.x), r2(u.z), r2(u.yaw), Math.ceil(u.hp),
-      (u.marching ? 1 : 0) | (u.target ? 2 : 0) | (u.order === 'attack' ? 4 : 0), r2(u.speed), r2(u.damage), r2(u.max)]),
+      (u.marching ? 1 : 0) | (u.target ? 2 : 0) | (u.order === 'attack' ? 4 : 0) | (u.manual ? 8 : 0), r2(u.speed), r2(u.damage), r2(u.max)]),
     B: sim.buildings.map((b) => [b.id, b.defIndex, b.team, b.min[0], b.min[1], b.cells, Math.ceil(b.hp), r2(b.progress), b.building ? 1 : 0,
       r2(b.trainTime), b.trainBlocked ? 1 : 0, b.deposit ? sim.deposits.indexOf(b.deposit) : -1, r2(b.x), r2(b.z)]),
     p: sim.bolts.map((b) => [b.id, r2(b.x), r2(b.y), r2(b.z)]),
@@ -197,7 +197,7 @@ function restore(sim, s, units) {
       sim.units.push(u);
     }
     u.team = team; u.nx = x; u.nz = z; u.yaw = yaw; u.hp = hp; u.max = max;
-    u.marching = !!(flags & 1); u.target = flags & 2 ? true : null; u.order = flags & 4 ? 'attack' : 'idle';
+    u.marching = !!(flags & 1); u.target = flags & 2 ? true : null; u.order = flags & 4 ? 'attack' : 'idle'; u.manual = !!(flags & 8);
     u.speed = speed; u.damage = damage;
   }
   for (const [id, u] of units) if (!live.has(id)) { u.dead = true; units.delete(id); }

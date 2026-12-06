@@ -1,0 +1,20 @@
+<!DOCTYPE html><pre id="out"></pre><script>
+// Makes assets/icons/Building_Mauer.png: the frame and backdrop of the old icon,
+// with a long stretch of wall (MauerStreifen) instead of the tower-like piece. Prints a data URL.
+const load = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.src = src; });
+Promise.all([load('../assets/icons/Building_Mauer.png'), load('../assets/paper/MauerStreifen.png')]).then(([old, wall]) => {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d');
+  x.drawImage(old, 0, 0);
+  // the backdrop again over the old picture: its colours from the old icon's empty parts
+  const px = (a, b) => { const d = x.getImageData(a, b, 1, 1).data; return `rgb(${d[0]},${d[1]},${d[2]})`; };
+  const g = x.createRadialGradient(128, 110, 10, 128, 128, 180);
+  g.addColorStop(0, px(40, 120)); g.addColorStop(1, px(16, 240));
+  x.fillStyle = g;
+  x.fillRect(8, 6, 240, 244);
+  // the wall, wide and low, standing on the bottom third
+  const w = 236, h = w * wall.height / wall.width;
+  x.drawImage(wall, (256 - w) / 2, 236 - h, w, h);
+  document.getElementById('out').textContent = 'PNG ' + c.toDataURL('image/png');
+});
+</script>

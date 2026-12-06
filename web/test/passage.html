@@ -1,0 +1,74 @@
+<!DOCTYPE html><pre id="out">läuft …</pre><script type="module">
+// Walls and passages, without drawing:
+//  1. a wall line across the board that runs into a Goldmine: is there a gap
+//     beside the mine a unit can squeeze through (it must not)?
+//  2. a wall line with one Tor: how many of 20 units get through it, and how fast?
+import { Sim } from '../src/sim/sim.js';
+import { Unit } from '../src/sim/units.js';
+import { Units, Buildings } from '../src/content.js';
+const out = [], id = (k) => Buildings.findIndex((d) => d.id === k);
+function wallLine(sim, x, gateZ) {
+  sim.gold[0] = 1e6;
+  for (let z = -21; z <= 21; z += 3) {
+    const r = sim.build(0, id('wall'), x, z);
+    if (typeof r === 'string' && !/Goldvorkommen|Besetzt/.test(r)) out.push(`wall ${x},${z}: ${r}`);
+    for (let i = 0; i < 10; i++) sim.step(1 / 30);
+  }
+  for (let i = 0; i < 30 * 5; i++) sim.step(1 / 30);
+  if (gateZ !== undefined) { sim.build(0, id('gate'), x, gateZ); for (let i = 0; i < 30 * 8; i++) sim.step(1 / 30); }
+  sim.rebuildNav();
+}
+// 1: mine in the wall
+{
+  const sim = new Sim();
+  sim.gold[0] = 1e6;
+  sim.build(0, id('mine'), -9, 13.5);
+  for (let i = 0; i < 30 * 20; i++) sim.step(1 / 30);
+  wallLine(sim, -7.5);
+  const p = sim.nav.findPath ? null : null;
+  const u = new Unit(sim, Units[1], 1, -2, 13.5); // an enemy rider east of the wall, by the mine
+  u.manual = true; sim.units.push(u);
+  u.commandMove(-14, 13.5);
+  let crossed = false;
+  for (let i = 0; i < 30 * 15; i++) { sim.step(1 / 30); if (u.x < -10) crossed = true; }
+  out.push(`1. Feind kommt neben der Mine durch die Mauer: ${crossed ? 'JA (Fehler)' : 'nein'}  (steht bei ${u.x.toFixed(1)}, ${u.z.toFixed(1)})`);
+}
+// 2: a crowd through a gate
+{
+  const sim = new Sim();
+  wallLine(sim, -30, 1.5);
+  const us = [];
+  for (let i = 0; i < 20; i++) {
+    const u = new Unit(sim, Units[i % 3], 0, -44 + (i % 5) * 1.5, -6 + Math.floor(i / 5) * 3);
+    u.manual = true; sim.units.push(u); us.push(u);
+    u.commandMove(-16, -3 + (i % 5) * 1.5);
+  }
+  const at = [];
+  for (let s = 1; s <= 60; s++) {
+    for (let i = 0; i < 30; i++) sim.step(1 / 30);
+    if (s % 10 === 0) at.push(`${s}s:${us.filter((u) => u.x > -28).length}`);
+  }
+  out.push(`2. durchs Tor (von 20): ${at.join(' ')}`);
+}
+// 3: the whole army (all kinds, 20) on Angriff! through a gate in front of the Sammelplatz
+for (const gx of [-36, -30]) {
+  const sim = new Sim();
+  wallLine(sim, gx, 1.5);
+  const us = [];
+  for (let i = 0; i < 20; i++) {
+    const u = new Unit(sim, Units[i % 6], 0, -52 + (i % 4) * 1.5, -6 + Math.floor(i / 4) * 3);
+    sim.units.push(u); sim.army.enlist(u); us.push(u);
+  }
+  for (let i = 0; i < 30 * 15; i++) sim.step(1 / 30);
+  const before = us.filter((u) => u.x > gx + 2).length;
+  sim.army.set(0, 'attack');
+  const at = [];
+  for (let s = 1; s <= 60; s++) {
+    for (let i = 0; i < 30; i++) sim.step(1 / 30);
+    if (s % 10 === 0) at.push(`${s}s:${us.filter((u) => !u.dead && u.x > gx + 2).length}`);
+  }
+  const stuck = us.filter((u) => u.x <= gx + 2).map((u) => `${u.def.id}@${u.x.toFixed(2)},${u.z.toFixed(2)}:${u.order} stopped=${u.stopped} busy=${u.busy} co=${!!u.co} target=${u.target && u.target.id} path=${u.path ? u.path.i + '/' + u.path.points.length + (u.path.complete ? 'c' : 'x') + ' next ' + (u.path.points[u.path.i] || []).map((v) => v.toFixed(1)) : 'none'} free=${sim.nav.free(0, u.x, u.z)} v=${u.vx.toFixed(2)},${u.vz.toFixed(2)} cd=${u.cooldown.toFixed(1)}`).join('\n   ');
+  out.push(`3. Heer (20) greift an, Mauer bei x=${gx}: vorher durch ${before}; ${at.join(' ')}  hängen: ${stuck}`);
+}
+document.getElementById('out').textContent = out.join('\n');
+</script>

@@ -43,7 +43,7 @@ export function cardMaterial(tex, { glow = false, blend = false, color = null, d
 
 // shadows cut out like the pictures
 const depthMaterials = new Map();
-function depthMaterial(tex) {
+export function depthMaterial(tex) {
   let m = depthMaterials.get(tex);
   if (!m) {
     m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: texture(tex), alphaTest: 0.5, side: THREE.DoubleSide });
@@ -63,6 +63,41 @@ export const flatQuad = (() => {
   g.setIndex([0, 2, 1, 0, 3, 2]);
   return g;
 })();
+
+// Gives a card some thickness, like cardboard: copies of its outline stacked
+// behind it, all in one plain colour (the stone of walls, gates and towers by
+// default), so its rim shows that colour and not the picture's paper edge.
+export const Thick = 0.08;
+const edgeMaterials = new Map();
+function edgeMaterial(tex, rgb, repeat) {
+  const key = tex + '|' + rgb + '|' + repeat;
+  let m = edgeMaterials.get(key);
+  if (m) return m;
+  m = new THREE.MeshLambertMaterial({ map: texture(tex, repeat), color: rgb, emissive: rgb, emissiveIntensity: Glow, side: THREE.DoubleSide, alphaTest: 0.5 });
+  // only the outline of the picture: its alpha, not its colours
+  m.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>',
+      'diffuseColor.a *= texture2D( map, vMapUv ).a;');
+  };
+  m.customProgramCacheKey = () => 'edge';
+  edgeMaterials.set(key, m);
+  return m;
+}
+export const StoneEdge = 0xa3a4a0;
+export function thicken(mesh, { depth = Thick, rgb = StoneEdge, layers = 7, repeat = false } = {}) {
+  const tex = mesh.userData.tex;
+  if (!tex || mesh.userData.thick) return;
+  mesh.userData.thick = true;
+  const mat = edgeMaterial(tex, rgb, repeat);
+  for (let k = 1; k <= layers; k++) {
+    // the last layer is the picture again: a card seen from behind shows it too
+    const l = new THREE.Mesh(mesh.geometry, k === layers ? mesh.material : mat);
+    l.name = 'Edge';
+    l.position.z = -depth * k / layers / (mesh.scale.z || 1);   // behind the picture
+    l.receiveShadow = true;
+    mesh.add(l);
+  }
+}
 
 // Builds the object for a node tree. `glow`: light it up (units, buildings).
 export function build(node, { glow = false } = {}) {

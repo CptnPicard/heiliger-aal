@@ -1,0 +1,17 @@
+<!DOCTYPE html><pre id="out">läuft …</pre><script type="module">
+// Paints recipes and puts them out as base64 PNGs, one per line: "name base64".
+// ?only=Mauerstrecke,Torhaus — headless: --dump-dom, then decode (see CLAUDE.md).
+import { Recipes } from '../src/art/recipes.js';
+import { paint, toCanvas, Colors as C } from '../src/art/painter.js';
+const only = (new URLSearchParams(location.search).get('only') || '').split(',').filter(Boolean);
+const out = [];
+for (const [name, r] of Object.entries(Recipes)) {
+  if (only.length && !only.includes(name)) continue;
+  const jobs = r.team ? [['_Blue', C.TeamBlue], ['_Red', C.TeamRed]] : [['', null]];
+  for (const [suf, team] of jobs) {
+    const img = paint(r.w, r.h, r.px, (s) => r.paint(s, team), r.border ?? 4);
+    out.push(name + suf + ' ' + toCanvas(img).toDataURL('image/png').split(',')[1]);
+  }
+}
+document.getElementById('out').textContent = out.join('\n');
+</script>

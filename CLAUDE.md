@@ -20,7 +20,15 @@ Deploy: render.yaml (Render.com, nur Python).
 - `?play` sofort ins Spiel gegen Bots (als Engländer), `?play=1` als Franzosen
 - `&auto` ein Bot spielt auch meine Seite · `&skip=150` 150 s vorspulen
 - `&at=x,z,dist` Kamera hinsetzen
-- `&scene=walls` vorher `web/test/scenes/walls.js` ausführen (baut etwas zum Anschauen hin; eigene Szenen dort ablegen)
+- `&scene=walls` vorher `web/test/scenes/walls.js` ausführen (auch `select`: RTS-Steuerung) (baut etwas zum Anschauen hin; eigene Szenen dort ablegen)
+- Wehranlage = ein Baukasten aus einem Guss: `src/art/fort.js` malt Mauerstrecke, Mauereck (Ecken/Enden), Torhaus, Wehrturm
+  mit gleichen Maßen (Steine, Gesims 158 cm, Zinnen), 1 cu = 1 cm; actors.js `shapeBoard`/`fortKit` setzt sie, `thicken` (paper.js)
+  gibt allen dieselbe Pappdicke. Neu malen: `web/test/bake.html?only=Torhaus` (gibt base64-PNGs aus). `&mauer=alt`: alte Mauern
+- Mauer ziehen: Vorschau `input.js updatePlan` + `sim.planWall` (prüft die Reihe der Reihe nach), gebaut beim Loslassen;
+  Test: `?play&scene=wallplan&skip=1&at=-30,8,26` (`&build` lässt los)
+- Ganze Wehranlage ansehen: `?play&scene=fort&skip=60&at=-30,12,28` (Ring mit Toren und Türmen)
+- Teststart mit Heer: `?play&scene=army` — 10 Einheiten und 5 fertige Gebäude (`&n=16`, `&foe=10`, `&foeb`)
+- Siegbildschirm ansehen: `?play&scene=win&skip=1` (`&lose` für die Niederlage)
 - `?net=host&name=A` / `?net=join&name=B` eröffnet bzw. betritt automatisch ein Online-Spiel
 - `window.game` in der Konsole: das Game-Objekt (`game.sim`, `game.command({...})`)
 
@@ -84,7 +92,8 @@ actors/fx/sfx/hud verteilt (`handle`) → actors.sync, fx.update, Kamera, HUD �
   `gone`, `die`, `team`, `float`, `notice`, `castleHit`, `castleFall`.
   Neue Effekte: Event in der Sim auslösen, in fx.js/sfx.js/actors.js `onEvent` behandeln.
 - **Online:** Host schickt alle 0,1 s `'S'+JSON{s: snapshot, e: events}`; Gast schickt `'C'+JSON(cmd)`.
-  Befehle: `{c:'build', d, x, z}`, `{c:'demolish', id}`, `{c:'stance', s}`, `{c:'formation', f}` —
+  Befehle: `{c:'build', d, x, z}`, `{c:'demolish', id}`, `{c:'stance', s}`, `{c:'formation', f}`,
+  von Hand geführte Einheiten (RTS): `{c:'move', ids, x, z, f}`, `{c:'form', ids, f}`, `{c:'attack', ids, t}` —
   alles, was ein Spieler tut, muss als solcher Befehl über `game.command()` laufen.
   Neue Zustandsfelder, die der Gast sehen muss, in `snapshot()`/`restore()` (net.js) ergänzen.
 - **Papier-Look:** Bildkarten (`mesh: 'PaperQuad'`) stehen 22° zur Kamera gekippt (`face`, Quaternion

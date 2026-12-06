@@ -1,18 +1,35 @@
-// Controls of a building game: the units fight on their own, the player builds.
-//   The command card offers every building (keys Q W E R / A S D F / Y X C V).
+// Controls: build, and lead the army as a whole or units by hand (RTS style).
+//   The command card offers every building, a row per kind (see BuildCard):
+//   defence Q W E (R: demolish), production A S D F Z X, economy V.
 //   Choosing one shows the chessboard of our half; left click places it (Shift:
 //   more of the same, drag with a Mauer: a whole row of wall). Right click,
 //   Ctrl/Cmd+click or Esc cancel. Left click on anything shows it in the info
 //   panel; on one of our buildings the card offers "Abreißen". Space: camera to
-//   the Haupthaus. 1 / 2 (or the toggles): the army gathers / attacks;
-//   3 / 4 / 5: formation Speerspitze, Reihen, Chaos. Esc pauses.
+//   the Haupthaus.
+//   Units: left click selects one of ours (Shift: add/remove, double click: all
+//   of that kind on screen), dragging a frame selects all of ours inside.
+//   1–6 select all our units of one kind (Hase, Reiter, Ritter, Mönch,
+//   Katapult, Prophet; Shift adds; twice: camera there), 0 all of them.
+//   Right click with units selected: walk there in formation, or attack what
+//   is under the pointer. 7 / 8 / 9: formation Speerspitze, Reihen, Chaos —
+//   of the selected units where they stand, or of the army if none.
+//   G / T (or the toggles): the whole army gathers / attacks; this also takes
+//   back the units led by hand. Esc: clear the selection, else pause.
 
 import * as THREE from 'three';
-import { Buildings } from '../content.js';
+import { Buildings, Units } from '../content.js';
 import { Grid, Cell, W, H } from '../sim/grid.js';
 import { Formations } from '../sim/army.js';
 import { build, face } from '../view/paper.js';
 
+// The build menu, a row per kind: defence (Q W E, R: demolish the selected
+// building), production (A S D F, Z X), economy (V). Building ids from content.js.
+const BuildCard = [
+  ['wall', 'Verteidigung'], ['gate', 'Verteidigung'], ['tower', 'Verteidigung'], null,
+  ['warren', 'Produktion'], ['stable', 'Produktion'], ['hall', 'Produktion'], ['chapel', 'Produktion'],
+  ['workshop', 'Produktion'], ['starstable', 'Produktion'], null, ['mine', 'Wirtschaft'],
+];
+const DemolishSlot = 3;
 const SlotCodes = ['KeyQ', 'KeyW', 'KeyE', 'KeyR', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyZ', 'KeyX', 'KeyC', 'KeyV'];
 
 export class Input {
@@ -42,6 +59,18 @@ export class Input {
     this.hovered = null;
     this.bright = new WeakMap();
 
+    // units led by hand
+    this.selection = [];
+    this.groupForm = 'rows';
+    this.press = null;      // left button down: where, to tell a click from a frame
+    this.boxEl = document.createElement('div');
+    this.boxEl.id = 'selbox';
+    document.body.appendChild(this.boxEl);
+    this.selRings = [];
+    this.selMat = new THREE.MeshBasicMaterial({ color: 0x73ff73, transparent: true, opacity: 0.9, depthWrite: false });
+    this.selGeo = new THREE.RingGeometry(0.9, 1, 32);
+    this.lastKind = { key: -1, at: 0 };
+
     const canvas = game.stage.renderer.domElement;
     canvas.addEventListener('pointerdown', (e) => this.down(e));
     window.addEventListener('pointermove', (e) => this.move(e));
@@ -69,7 +98,9 @@ export class Input {
       if (g.state === 'paused') { g.sfx.play('click', 0.6, 0); g.togglePause(); return; }
       if (!this.running) return;
       g.sfx.play('click', 0.6, 0);
-      if (this.placing) this.cancel(); else g.togglePause();
+      if (this.placing) this.cancel();
+      else if (this.selection.length) this.selection = [];
+      else g.togglePause();
       return;
     }
     if (!this.running || e.repeat) return;
@@ -80,10 +111,12 @@ export class Input {
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
-    if (digit === 0) return this.orderArmy('gather');
-    if (digit === 1) return this.orderArmy('attack');
-    if (digit >= 2) return this.orderFormation(Formations[digit - 2]);
+    const digit = ['Digit0', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9'].indexOf(e.code);
+    if (digit === 0) return this.selectKind(-1, e.shiftKey);
+    if (digit >= 1 && digit <= 6) return this.selectKind(digit - 1, e.shiftKey);
+    if (digit >= 7) return this.orderFormation(Formations[digit - 7]);
+    if (e.code === 'KeyG') return this.orderArmy('gather');
+    if (e.code === 'KeyT') return this.orderArmy('attack');
     const s = SlotCodes.indexOf(e.code);
     if (s >= 0) this.run(s);
   }
@@ -91,16 +124,77 @@ export class Input {
   orderArmy(stance) {
     const g = this.game;
     if (!this.running) return;
-    if (g.sim.army.stance[g.me] === stance) { g.sfx.play('click', 0.4, 0.05); return; }
+    const byHand = g.sim.units.some((u) => u.team === g.me && u.manual && !u.dead);
+    if (g.sim.army.stance[g.me] === stance && !byHand) { g.sfx.play('click', 0.4, 0.05); return; }
     g.command({ c: 'stance', s: stance });
+    this.selection = [];
     g.sfx.play(stance === 'attack' ? 'horn' : 'click', 0.7, 0);
     g.hud.notice(stance === 'attack' ? `Angriff! Auf die Burg ${g.foeNameOf()}!` : 'Sammeln vor der Burg!', stance === 'attack' ? 'enemy' : 'ally');
   }
 
+  // with units selected: those form up where they stand; else the army's formation
   orderFormation(f) {
     if (!this.running) return;
     this.game.sfx.play('click', 0.6, 0.05);
-    this.game.command({ c: 'formation', f });
+    if (this.selection.length) {
+      this.groupForm = f;
+      this.game.command({ c: 'form', ids: this.selection.map((u) => u.id), f });
+    } else this.game.command({ c: 'formation', f });
+  }
+
+  // ------------------------------------------------------------------ selecting units
+  mine(u) { return u && u.type === 'unit' && !u.dead && u.team === this.game.me; }
+
+  // k: index in Units (-1: all of ours); pressed twice quickly: camera there
+  selectKind(k, add) {
+    const g = this.game, now = performance.now();
+    const units = g.sim.units.filter((u) => this.mine(u) && (k < 0 || u.def === Units[k]));
+    if (!units.length) { g.sfx.play('deny', 0.4, 0); g.hud.notice(k < 0 ? 'Keine Truppen' : `Keine ${Units[k].name}`, 'enemy'); return; }
+    if (this.lastKind.key === k && now - this.lastKind.at < 400) {
+      const x = units.reduce((s, u) => s + u.x, 0) / units.length, z = units.reduce((s, u) => s + u.z, 0) / units.length;
+      g.camera.jumpTo(x, z);
+    }
+    this.lastKind = { key: k, at: now };
+    this.select(units, add);
+  }
+
+  select(units, add) {
+    const set = new Set(add ? this.selection : []);
+    for (const u of units) if (this.mine(u)) set.add(u);
+    this.selection = [...set];
+    this.focus = this.selection[0] || null;
+    this.deposit = null;
+    if (units.length) this.game.sfx.play('click', 0.45, 0.1);
+  }
+
+  // all of ours whose feet are inside the frame on screen
+  boxSelect(x0, y0, x1, y1, add) {
+    const [ax, bx] = [Math.min(x0, x1), Math.max(x0, x1)], [ay, by] = [Math.min(y0, y1), Math.max(y0, y1)];
+    const cam = this.game.camera;
+    const inside = this.game.sim.units.filter((u) => {
+      if (!this.mine(u)) return false;
+      const p = cam.toScreen(u.x, 0.6, u.z);
+      return p && p[0] >= ax - 8 && p[0] <= bx + 8 && p[1] >= ay - 8 && p[1] <= by + 8;
+    });
+    if (!inside.length && !add) { this.selection = []; return; }
+    this.select(inside, add);
+  }
+
+  // right click with units selected: attack what is under the pointer, or walk there
+  orderSelected() {
+    const g = this.game, ids = this.selection.map((u) => u.id);
+    const h = this.pick(true);
+    if (h && !h.dead && h.team !== g.me) {
+      g.command({ c: 'attack', ids, t: h.id });
+      g.fx.mark(h.x, h.z);
+      g.sfx.play('horn', 0.35, 0.1);
+      return;
+    }
+    const p = g.camera.groundAt(...this.mouse);
+    if (!p) return;
+    g.command({ c: 'move', ids, x: p[0], z: p[1], f: this.groupForm });
+    g.fx.mark(p[0], p[1]);
+    g.sfx.play('click', 0.5, 0.1);
   }
 
   run(i) {
@@ -115,16 +209,18 @@ export class Input {
   updateCard() {
     const g = this.game, sim = g.sim, me = g.me;
     this.card.fill(null);
-    Buildings.forEach((def, i) => {
-      if (i >= 11) return;
-      this.card[i] = { name: def.name, blurb: def.blurb, icon: def.icon, gold: def.gold, key: this.labels[i],
+    BuildCard.forEach((entry, i) => {
+      if (!entry) return;
+      const def = Buildings.find((d) => d.id === entry[0]);
+      if (!def) return;
+      this.card[i] = { name: def.name, blurb: `${entry[1]}. ${def.blurb}`, icon: def.icon, gold: def.gold, key: this.labels[i],
         reason: sim.shortfall(me, def.gold), active: this.placing === def, run: () => this.beginPlace(def) };
     });
     const b = this.focus;
     if (b && b.type === 'building' && b.team === me && !b.dead) {
       const back = Math.round(b.def.gold * (b.building ? 0.75 : 0.5));
-      this.card[11] = { name: b.building ? 'Bau abbrechen' : 'Abreißen', blurb: `${b.def.name} abreißen. ${back} Gold kommen zurück.`,
-        icon: 'Cmd_Cancel', gold: 0, key: this.labels[11], reason: null,
+      this.card[DemolishSlot] = { name: b.building ? 'Bau abbrechen' : 'Abreißen', blurb: `${b.def.name} abreißen. ${back} Gold kommen zurück.`,
+        icon: 'Cmd_Cancel', gold: 0, key: this.labels[DemolishSlot], reason: null,
         run: () => { g.command({ c: 'demolish', id: b.id }); this.focus = null; } };
     }
   }
@@ -143,6 +239,7 @@ export class Input {
   cancel() {
     this.placing = null;
     this.painting = false;
+    this.clearPlan();
     this.hint = null;
     if (this.ghost) this.ghost.visible = false;
     this.ghost = null;
@@ -177,7 +274,7 @@ export class Input {
     if (!p) { g.visible = false; return; }
     const spot = this.game.sim.check(def, this.game.me, p[0], p[1]);
     this.spot = spot;
-    g.visible = true;
+    g.visible = !this.painting;   // while a wall is dragged out, its blocks show instead
     g.position.set(spot.x, 0, -spot.z);
     if (def.kind !== 'Wall' && def.kind !== 'Gate') {
       const [dx, dz] = Math.abs(spot.z) > 3 ? [0, -Math.sign(spot.z)] : [-Math.sign(spot.x || 1), 0];
@@ -209,6 +306,78 @@ export class Input {
     if (!keepGoing) this.cancel();
   }
 
+  // ------------------------------------------------------------------ dragging out a wall
+  // The row runs from where the button went down along the longer side towards
+  // the pointer; each square shows as a see-through block, green where it can be
+  // built (in order, as long as the gold lasts), red where not.
+  updatePlan() {
+    const g = this.game, from = this.planFrom, spot = this.spot;
+    if (!from || !spot) return;
+    const to = spot.min, key = from.join(',') + '>' + to.join(',');
+    if (key === this.planKey) return;
+    this.planKey = key;
+    const dx = to[0] - from[0], dz = to[1] - from[1], cells = [];
+    const n = Math.max(Math.abs(dx), Math.abs(dz)), alongX = Math.abs(dx) >= Math.abs(dz);
+    for (let k = 0; k <= n; k++)
+      cells.push(alongX ? [from[0] + Math.sign(dx) * k, from[1]] : [from[0], from[1] + Math.sign(dz) * k]);
+    this.plan = g.sim.planWall(g.me, cells);
+    this.plan.alongX = alongX || n === 0;
+    this.showPlan();
+  }
+
+  showPlan() {
+    const plan = this.plan || [];
+    if (!this.planBlocks) {
+      this.planBlocks = [];
+      this.planGeo = new THREE.BoxGeometry(Cell * 0.98, 2.2, 0.35).translate(0, 1.1, 0);
+      this.planMats = [true, false].map((ok) => new THREE.MeshBasicMaterial({ color: ok ? 0x6fcf5f : 0xe0503c, transparent: true, opacity: 0.45, depthWrite: false, toneMapped: false }));
+    }
+    while (this.planBlocks.length < plan.length) {
+      const m = new THREE.Mesh(this.planGeo, this.planMats[0]);
+      m.renderOrder = 6;
+      this.root.add(m);
+      this.planBlocks.push(m);
+    }
+    this.planBlocks.forEach((m, i) => {
+      const p = plan[i];
+      m.visible = !!p;
+      if (!p) return;
+      m.material = this.planMats[p.ok ? 0 : 1];
+      m.position.set(p.x, 0, -p.z);
+      m.rotation.y = plan.alongX ? 0 : Math.PI / 2;
+    });
+    if (this.ghost) this.ghost.visible = !plan.length && this.ghost.visible;
+    const cost = plan.filter((p) => p.ok).length * (this.placing ? this.placing.gold : 0);
+    this.hint = plan.length ? `MAUER: ${plan.filter((p) => p.ok).length} FELDER · ${cost} GOLD · LOSLASSEN: BAUEN · RECHTSKLICK/ESC: ABBRECHEN` : this.hint;
+  }
+
+  clearPlan() {
+    this.plan = null;
+    this.planFrom = null;
+    this.planKey = null;
+    if (this.planBlocks) for (const m of this.planBlocks) m.visible = false;
+    if (this.placing && this.placing.kind === 'Wall')
+      this.hint = 'MAUER: KLICKEN ODER ZIEHEN FÜR EINE REIHE · RECHTSKLICK/ESC: ABBRECHEN';
+  }
+
+  // builds the planned row; false if none of it could be built
+  buildPlan() {
+    const g = this.game, def = this.placing, plan = this.plan || [];
+    const good = plan.filter((p) => p.ok);
+    if (!good.length) {
+      const bad = plan.find((p) => !p.ok);
+      g.sfx.play('deny', 0.6, 0);
+      if (bad) g.hud.notice(bad.reason, 'enemy');
+      return false;
+    }
+    for (const p of good) {
+      g.command({ c: 'build', d: Buildings.indexOf(def), x: p.x, z: p.z });
+      g.fx.mark(p.x, p.z);
+    }
+    g.sfx.play('build', 0.45, 0.05);
+    return true;
+  }
+
   // ------------------------------------------------------------------ pointer
   down(e) {
     const g = this.game;
@@ -219,18 +388,27 @@ export class Input {
     const right = e.button === 2 || (e.button === 0 && (e.ctrlKey || e.metaKey));
     if (right) {
       this.painting = false;
-      if (this.placing) this.cancel(); else { this.focus = null; this.deposit = null; }
+      this.press = null;
+      if (this.placing) this.cancel();
+      else if (this.selection.length) this.orderSelected();
+      else { this.focus = null; this.deposit = null; }
       return;
     }
     if (e.button !== 0) return;
     if (this.placing) {
       this.updateGhost();
-      this.painting = this.placing.kind === 'Wall';
-      this.lastPainted = null;
-      this.tryPlace(e.shiftKey || this.painting, false);
+      if (this.placing.kind === 'Wall') {
+        // walls: drag out a row; it is shown first and built when the button is let go
+        if (!this.spot) return;
+        this.painting = true;
+        this.planFrom = [...this.spot.min];
+        this.updatePlan();
+        return;
+      }
+      this.tryPlace(e.shiftKey, false);
       return;
     }
-    this.clickSelect();
+    this.press = { x: e.clientX, y: e.clientY, box: false };
   }
 
   move(e) {
@@ -240,17 +418,38 @@ export class Input {
     this.overUI = !(t === this.game.stage.renderer.domElement);
     this.game.camera.mouse = this.overUI ? null : this.mouse;
     if (this.middle) { this.game.camera.dragTo(e.clientX, e.clientY); return; }
+    const p = this.press;
+    if (p && (e.buttons & 1)) {
+      if (!p.box && Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) p.box = true;
+      if (p.box) {
+        const s = this.boxEl.style;
+        s.display = 'block';
+        s.left = Math.min(p.x, e.clientX) + 'px'; s.top = Math.min(p.y, e.clientY) + 'px';
+        s.width = Math.abs(e.clientX - p.x) + 'px'; s.height = Math.abs(e.clientY - p.y) + 'px';
+      }
+    }
     if (this.painting && this.placing && (e.buttons & 1)) {
       this.updateGhost();
-      if (this.spot && this.spot.min.join(',') !== this.lastPainted) this.tryPlace(true, true);
+      this.updatePlan();
     }
   }
 
   up(e) {
     if (e.button === 1) { this.middle = false; this.game.camera.dragAnchor = null; }
+    if (e.button === 0 && this.press) {
+      const p = this.press;
+      this.press = null;
+      this.boxEl.style.display = 'none';
+      if (this.running) {
+        if (p.box) this.boxSelect(p.x, p.y, e.clientX, e.clientY, e.shiftKey);
+        else this.clickSelect(e.shiftKey);
+      }
+    }
     if (e.button === 0 && this.painting) {
       this.painting = false;
-      if (!e.shiftKey) this.cancel();
+      const built = this.buildPlan();
+      this.clearPlan();
+      if (!e.shiftKey && built) this.cancel();
     }
   }
 
@@ -265,7 +464,9 @@ export class Input {
     return Math.hypot(this.mouse[0] - p[0], this.mouse[1] - p[1]) / pr;
   }
 
-  pick() {
+  // strict: only what the pointer is really over on screen (for the attack
+  // cursor and attack orders), not also the ground round a building
+  pick(strict = false) {
     const sim = this.game.sim, gp = this.game.camera.groundAt(...this.mouse) || [1e9, 1e9];
     let unit = null, bu = 1, struct = null, bs = 1;
     for (const u of sim.units) {
@@ -275,10 +476,30 @@ export class Input {
     }
     for (const h of [...sim.buildings, ...sim.castles]) {
       if (h.dead) continue;
-      const s = Math.min(this.screenScore(h.x, 1.6, h.z, h.radius * 0.9, 30), Math.hypot(gp[0] - h.x, gp[1] - h.z) / (h.radius * 0.95));
+      const pic = Math.min(this.screenScore(h.x, 1.6, h.z, h.radius * 0.9, 30), this.overPicture(h) ? 0.95 : Infinity);
+      const s = strict ? pic : Math.min(pic, Math.hypot(gp[0] - h.x, gp[1] - h.z) / (h.radius * 0.95));
       if (s < bs) { bs = s; struct = h; }
     }
     return unit || struct;
+  }
+
+  // is the pointer over the picture of building/castle h (its box on screen)?
+  overPicture(h) {
+    const g = this.game, obj = h.type === 'castle' ? g.world.castles[h.team] : g.actors.objs.get(h.id);
+    if (!obj) return false;
+    const ud = obj.userData, now = g.time ?? performance.now() / 1000;
+    if (!ud.box || now - ud.boxAt > 1) { ud.box = new THREE.Box3().setFromObject(obj); ud.boxAt = now; } // buildings stand still
+    const b = ud.box, cam = this.game.camera;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+      const p = cam.toScreen(x, y, -z);
+      if (!p) return false;
+      x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
+    }
+    // the box is a little generous round tilted pictures: shrink it a bit
+    const sx = (x1 - x0) * 0.08, sy = (y1 - y0) * 0.06;
+    const [mx, my] = this.mouse;
+    return mx > x0 + sx && mx < x1 - sx && my > y0 + sy && my < y1 - sy;
   }
 
   pickDeposit() {
@@ -288,8 +509,27 @@ export class Input {
     return null;
   }
 
-  clickSelect() {
-    const h = this.pick();
+  clickSelect(add) {
+    const h = this.pick(), now = performance.now();
+    if (this.mine(h)) {
+      // double click: all of that kind on screen
+      if (this.lastClick && this.lastClick.u === h && now - this.lastClick.at < 350) {
+        const cam = this.game.camera, w = window.innerWidth, hh = window.innerHeight;
+        this.select(this.game.sim.units.filter((u) => {
+          if (!this.mine(u) || u.def !== h.def) return false;
+          const p = cam.toScreen(u.x, 0.6, u.z);
+          return p && p[0] >= 0 && p[0] <= w && p[1] >= 0 && p[1] <= hh;
+        }), add);
+        this.focus = h;
+      } else if (add && this.selection.includes(h)) {
+        this.selection = this.selection.filter((u) => u !== h);
+        this.focus = this.selection[0] || null;
+      } else this.select([h], add);
+      this.lastClick = { u: h, at: now };
+      return;
+    }
+    this.lastClick = null;
+    if (!add) this.selection = [];
     this.focus = null; this.deposit = null;
     if (h) { this.focus = h; this.game.sfx.play('click', 0.4, 0.1); return; }
     this.deposit = this.pickDeposit();
@@ -299,18 +539,23 @@ export class Input {
   update(dt, time) {
     const g = this.game;
     if (this.focus && this.focus.dead) this.focus = null;
+    this.selection = this.selection.filter((u) => this.mine(u)); // dead, or preached over to the enemy
+    if (this.focus && this.focus.type === 'unit' && this.selection.length && !this.selection.includes(this.focus)) this.focus = this.selection[0];
+    if (!this.placing) this.hint = this.selection.length
+      ? `${this.selection.length} AUSGEWÄHLT · RECHTSKLICK: HINGEHEN / ANGREIFEN · 7 8 9: FORMATION · G / T: ZURÜCK INS HEER` : null;
     if (this.running) {
       this.updateCard();
       this.updateGhost();
     } else if (this.placing) this.cancel();
     this.updateHover(time);
     this.updateRing();
+    this.updateSelRings();
     this.drawBoard(g.state === 'running' || g.state === 'paused', this.running && !!this.placing);
   }
 
   updateRing() {
     const h = this.focus, d = this.deposit, me = this.game.me;
-    const show = (this.running || this.game.state === 'paused') && (h || d);
+    const show = (this.running || this.game.state === 'paused') && (h || d) && !this.selection.includes(h);
     this.ring.visible = !!show;
     if (!show) return;
     const [x, z, r] = h ? [h.x, h.z, h.radius + (h.structure ? 0.4 : 0.3)] : [d.x, d.z, 2.2];
@@ -319,18 +564,43 @@ export class Input {
     this.ring.material.color.set(h ? (h.team === me ? 0x73ff73 : 0xC8463D) : 0xF2B634);
   }
 
-  // Warcraft-style: whatever the pointer is over lights up a little
+  // a green ring under every selected unit
+  updateSelRings() {
+    const g = this.game, show = this.running || g.state === 'paused';
+    const sel = show ? this.selection : [];
+    while (this.selRings.length < sel.length) {
+      const r = new THREE.Mesh(this.selGeo, this.selMat);
+      r.rotation.x = -Math.PI / 2;
+      r.renderOrder = 3;
+      this.root.add(r);
+      this.selRings.push(r);
+    }
+    this.selRings.forEach((r, i) => {
+      const u = sel[i];
+      r.visible = !!u;
+      if (!u) return;
+      const o = g.actors.objs.get(u.id);
+      if (o) r.position.set(o.position.x, 0.07, o.position.z); else r.position.set(u.x, 0.07, -u.z);
+      r.scale.setScalar(u.radius + 0.3);
+    });
+  }
+
+  // Warcraft-style: whatever the pointer is over lights up a little; with
+  // units selected, an enemy under the pointer gets the attack cursor
   updateHover(time) {
-    let obj = null;
+    let obj = null, foe = false;
     if (this.running && !this.overUI && !this.placing) {
       const h = this.pick();
       const g = this.game;
+      const f = this.selection.length ? this.pick(true) : null;
+      foe = !!(f && !f.dead && f.team !== g.me);
       if (h) obj = h.type === 'castle' ? g.world.castles[h.team] : g.actors.objs.get(h.id);
       else {
         const d = this.pickDeposit();
         if (d) obj = d.mine ? g.actors.objs.get(d.mine.id) : g.world.depositAt(d.x, d.z);
       }
     }
+    if (foe !== this.attackCursor) { this.attackCursor = foe; document.body.classList.toggle('attack-cursor', foe); }
     if (obj !== this.hovered) {
       if (this.hovered) this.hovered.traverse((o) => { if (o.isMesh && o.userData.plain) { o.material = o.userData.plain; o.userData.plain = null; } });
       this.hovered = obj;
@@ -394,6 +664,8 @@ export class Input {
         else if (wallSlot) c = [0.95, 0.8, 0.3, 0.25];
         if (spot && this.ghost && this.ghost.visible && x >= spot.min[0] && x < spot.min[0] + n && y >= spot.min[1] && y < spot.min[1] + n)
           c = spot.ok ? [0.35, 0.85, 0.35, 0.25] : [0.9, 0.25, 0.2, 0.25];
+        const planned = this.plan && this.plan.find((p) => p.cx === x && p.cz === y);
+        if (planned) c = planned.ok ? [0.35, 0.85, 0.35, 0.3] : [0.9, 0.25, 0.2, 0.3];
       }
       for (let k = 0; k < 4; k++) C.set(c, (i * 4 + k) * 4);
     });

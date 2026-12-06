@@ -1,0 +1,29 @@
+<!DOCTYPE html><pre id="out"></pre><script>
+// Makes assets/ui/Cursor_Attack.png: the crossed swords of Cmd_Attack.png without
+// their background (flood fill from the edges), 44 px. Prints a data URL.
+const img = new Image();
+img.onload = () => {
+  const inset = 26, S = 256 - 2 * inset;
+  const c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d');
+  x.drawImage(img, inset, inset, S, S, 0, 0, S, S);
+  const d = x.getImageData(0, 0, S, S), p = d.data;
+  const seen = new Uint8Array(S * S), stack = [];
+  for (let i = 0; i < S; i++) stack.push(i, (S - 1) * S + i, i * S, i * S + S - 1);
+  const bg = (k) => { const r = p[k * 4], g = p[k * 4 + 1], b = p[k * 4 + 2]; return r - b > 25 && r < 235 && !(r > 200 && g > 190); };
+  while (stack.length) {
+    const k = stack.pop();
+    if (seen[k] || !bg(k)) continue;
+    seen[k] = 1; p[k * 4 + 3] = 0;
+    const cx = k % S, cy = (k / S) | 0;
+    if (cx > 0) stack.push(k - 1); if (cx < S - 1) stack.push(k + 1);
+    if (cy > 0) stack.push(k - S); if (cy < S - 1) stack.push(k + S);
+  }
+  x.putImageData(d, 0, 0);
+  const o = document.createElement('canvas'); o.width = o.height = 44;
+  const ox = o.getContext('2d'); ox.imageSmoothingQuality = 'high';
+  ox.drawImage(c, 0, 0, 44, 44);
+  document.getElementById('out').textContent = 'PNG ' + o.toDataURL('image/png');
+};
+img.src = '../assets/icons/Cmd_Attack.png';
+</script>

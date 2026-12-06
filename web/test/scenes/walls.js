@@ -7,6 +7,7 @@ export default function (game) {
   for (let x = -39; x <= -21; x += 3) B(8, x, 7.5);
   for (let z = 10.5; z <= 19.5; z += 3) B(8, -21, z);
   for (let z = 13.5; z <= 19.5; z += 3) B(8, -45, z);
+  B(8, -36, 16.5); B(8, -30, 13.5);                      // lone squares
   for (let i = 0; i < 30 * 40; i++) s.step(1 / 30);
   B(9, -33, 7.5);
   B(7, -27, 7.5);

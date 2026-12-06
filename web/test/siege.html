@@ -1,0 +1,30 @@
+<!DOCTYPE html><pre id="out">läuft …</pre><script type="module">
+// Do units ordered to attack an enemy building actually hit it? For each kind:
+// 3 units, attack order on a finished enemy Hasenbau / Goldmine / Wachturm; damage after 25 s.
+import { Sim } from '../src/sim/sim.js';
+import { Unit } from '../src/sim/units.js';
+import { Units, Buildings } from '../src/content.js';
+const out = [], bid = (k) => Buildings.findIndex((d) => d.id === k);
+for (const [kind, x, z] of [['warren', 36, 12], ['mine', 9, -13.5], ['tower', 30, 9]]) {
+  const row = [];
+  for (const def of Units) {
+    const sim = new Sim();
+    sim.gold[1] = 1e6;
+    sim.build(1, bid(kind), x, z);
+    for (let i = 0; i < 30 * 60; i++) sim.step(1 / 30);
+    const b = sim.buildings.find((q) => q.team === 1 && q.def.id === kind);
+    if (!b || !b.ready) { row.push(`${def.id}: kein Gebäude`); continue; }
+    const hp0 = b.hp;
+    const ids = [];
+    for (let i = 0; i < 3; i++) {
+      const u = new Unit(sim, { ...def, hp: 1e5 }, 0, b.x - 12, b.z - 3 + i * 3);
+      sim.units.push(u); ids.push(u.id);
+    }
+    sim.army.attackWith(0, ids, b.id);
+    for (let i = 0; i < 30 * 25; i++) sim.step(1 / 30);
+    row.push(`${def.id}: ${(hp0 - b.hp).toFixed(0)}`);
+  }
+  out.push(`${kind}: Schaden in 25 s → ${row.join('  ')}`);
+}
+document.getElementById('out').textContent = out.join('\n');
+</script>

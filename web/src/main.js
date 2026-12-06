@@ -125,6 +125,10 @@ class Game {
       case 'demolish': sim.demolish(team, cmd.id); break;
       case 'stance': sim.army.set(team, cmd.s); break;
       case 'formation': sim.army.setFormation(team, cmd.f); break;
+      // units led by hand (ids: the selected units)
+      case 'move': sim.army.moveGroup(team, cmd.ids, cmd.x, cmd.z, cmd.f); break;
+      case 'form': sim.army.formGroup(team, cmd.ids, cmd.f); break;
+      case 'attack': sim.army.attackWith(team, cmd.ids, cmd.t); break;
     }
   }
 

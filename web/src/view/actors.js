@@ -4,7 +4,7 @@
 // catapults fling, monks raise the grenade, prophets pray).
 
 import * as THREE from 'three';
-import { build, find, setTeam, face, cardMaterial, quad } from './paper.js';
+import { build, find, setTeam, face, cardMaterial, depthMaterial, quad, texture, Glow, Facing, thicken } from './paper.js';
 import { Units, Buildings } from '../content.js';
 import { Grid, Cell } from '../sim/grid.js';
 
@@ -68,6 +68,14 @@ export class Actors {
       o.userData.open = 0;
     }
     if (b.deposit) addVeinGold(o);
+    if (BoardWalls && (b.def.kind === 'Gate' || b.def.kind === 'Tower')) fortKit(o, b);
+    if (BoardWalls && b.def.kind === 'Wall') {
+      // the wall is an upright strip of cardboard; joinWall shapes it
+      for (const c of [...o.userData.visual.children]) c.visible = false;
+      const tent = new THREE.Group();
+      tent.name = 'Board';
+      o.userData.visual.add(tent);
+    }
     o.position.set(b.x, 0, -b.z);
     // doors face the road (walls and gates line up by themselves)
     if (b.def.kind !== 'Wall' && b.def.kind !== 'Gate') {
@@ -219,6 +227,16 @@ export class Actors {
     switch (e.a) {
       case 'lunge':
         add(0.2, (k) => { body.position.x = Math.sin(k * Math.PI) * 0.08; });
+        break;
+      case 'charge':
+        // Steckenpferd-Reiter: the hobby horse rears up, then he rams it into the foe
+        add(0.5, (k) => {
+          const up = k < 0.35 ? ease.outCubic(k / 0.35) : 0;
+          const ram = k >= 0.35 ? Math.sin((k - 0.35) / 0.65 * Math.PI) : 0;
+          body.position.set(-0.12 * up + 0.5 * ram, ud.bodyBaseY + 0.18 * up + 0.05 * ram, 0);
+          body.rotation.set(0, 0, (14 * up - 16 * ram) * D);
+          if (J.horse) J.horse.rotation.z = (38 * up - 30 * ram) * D;
+        }, true);
         break;
       case 'leap':
         add(0.24, (k) => body.position.set(Math.sin(k * Math.PI) * 0.55, ud.bodyBaseY + Math.sin(k * Math.PI) * 0.7, 0), true);
@@ -466,10 +484,137 @@ function placeFold(parent, a, b, width) {
   card.scale.x = len;
 }
 
+// ------------------------------------------------------------------ the fortification
+// Walls, gates and towers are one kit (art/fort.js): painted to the same
+// measures and shown at exactly their painted size (1 cu = 1 cm), as cards of
+// the same thickness (paper.js thicken). A wall is the wall strip, straight
+// along the wall: across the screen it leans back like every picture,
+// north-south it stands upright. Corners and the ends of a wall get a post.
+// ?mauer=alt: the old zigzag folds with posts and the old gate and tower.
+export const BoardWalls = new URLSearchParams(location.search).get('mauer') !== 'alt';
+const StripW = 3, StripH = 2.25;                         // Mauerstrecke: one square long
+const PostW = 1.25, PostH = 2.75, PostHalf = PostW / 2;  // Mauereck
+const ShaftHalf = 0.85, TowerTuck = 0.08;                // half the tower's shaft; walls end just inside it
+// the gatehouse and the tower of the kit in place of the old pictures
+function fortKit(o, b) {
+  o.traverse((c) => {
+    if (!c.isMesh) return;
+    if (c.userData.tex === 'TorBogen') {
+      c.material = cardMaterial('Torhaus', { glow: true });
+      c.customDepthMaterial = depthMaterial('Torhaus');
+      c.userData.tex = 'Torhaus';
+      c.scale.set(3, 3, 1); c.position.y = 1.5;
+      thicken(c);
+    } else if (/^Wachturm_/.test(c.userData.tex || '')) {
+      const tex = c.userData.tex.replace('Wachturm', 'Wehrturm');
+      c.material = cardMaterial(tex, { glow: true });
+      c.customDepthMaterial = depthMaterial(tex);
+      c.userData.tex = tex;
+      c.scale.set(2.75, 7, 1); c.position.set(0, 3.5, 0.02);   // in the wall's plane (a hair before it)
+      thicken(c);
+    }
+  });
+  if (b.def.kind === 'Tower') {
+    // the team colours swap to the kit's pictures too
+    o.userData.teamCards = (o.userData.teamCards || []).map(([path, blue, red]) => [path, blue.replace('Wachturm', 'Wehrturm'), red.replace('Wachturm', 'Wehrturm')]);
+    for (const n of ['Visual/Paper/Flag', 'Visual/Paper/FirePoint']) {
+      const f = find(o, n);
+      if (f) { f.position.y += 0.07; f.position.z += 0.32; }
+    }
+  }
+}
+let stripMat = null, stripDepth = null;
+function stripMaterials() {
+  if (stripMat) return [stripMat, stripDepth];
+  const map = texture('Mauerstrecke', true);
+  stripMat = new THREE.MeshLambertMaterial({ map, side: THREE.DoubleSide, alphaTest: 0.5, emissive: 0xffffff, emissiveMap: map, emissiveIntensity: Glow });
+  stripDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.5, side: THREE.DoubleSide });
+  return [stripMat, stripDepth];
+}
+// the wall strip along local +x, from lo to hi at its foot and loTop to hiTop at
+// its top (an end cut aslant meets a leaning picture); the picture repeats every
+// square, lined up by `phase` so that strips of neighbouring squares run on into each other
+function stripMesh(lo, hi, loTop = lo, hiTop = hi, phase = 0) {
+  const g = new THREE.BufferGeometry(), H = StripH, u = (x) => (phase + x) / StripW;
+  g.setAttribute('position', new THREE.Float32BufferAttribute([lo, 0, 0, hi, 0, 0, hiTop, H, 0, loTop, H, 0], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([u(lo), 0, u(hi), 0, u(hiTop), 1, u(loTop), 1], 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const [mat, depth] = stripMaterials();
+  const m = new THREE.Mesh(g, mat);
+  m.customDepthMaterial = depth;
+  m.castShadow = true; m.receiveShadow = true;
+  m.userData.tex = 'Mauerstrecke';
+  thicken(m, { repeat: true });
+  return m;
+}
+function postMesh() {
+  const m = new THREE.Mesh(quad, cardMaterial('Mauereck', { glow: true }));
+  m.customDepthMaterial = depthMaterial('Mauereck');
+  m.castShadow = true; m.receiveShadow = true;
+  m.scale.set(PostW, PostH, 1);
+  m.position.set(0, PostH / 2, 0);
+  m.userData.tex = 'Mauereck';
+  thicken(m);
+  return m;
+}
+function shapeBoard(o, b, g, cx, cz) {
+  const holder = find(o.userData.visual, 'Board');
+  for (const m of [...holder.children]) {
+    m.traverse((c) => { if (c.geometry && c.geometry !== quad && c.name !== 'Edge') c.geometry.dispose(); });
+    holder.remove(m);
+  }
+  const j = Dirs.map(([dx, dz]) => joins(b, g.at(cx + dx, cz + dz)));
+  const h = Cell / 2, end = h - PostHalf;
+  // how far the wall reaches towards direction i, [at its foot, at its top]: into a
+  // tower beside it — east and west up to just inside its shaft, north and south onto
+  // the tower's picture, which leans back (the end cut aslant to meet it) — else to
+  // the square's edge
+  const lean = Math.tan(22 * D) * StripH, front = 0.02;   // the tower's picture stands a hair before its middle
+  const reach = (i) => {
+    const n = g.at(cx + Dirs[i][0], cz + Dirs[i][1]);
+    if (!j[i] || n.def.kind !== 'Tower') return [h, h];
+    if (i % 2 === 0) return [2 * h - ShaftHalf + TowerTuck, 2 * h - ShaftHalf + TowerTuck];
+    return i === 1 ? [2 * h - front, 2 * h - front + lean] : [2 * h + front, 2 * h + front - lean];
+  };
+  // a post leans back like every picture: a wall running north from it starts behind its top
+  const behind = PostH * Math.tan(22 * D) * 0.9;
+  // strips [axis 0 x / 1 z, [lo foot, lo top], [hi foot, hi top]]; posts [x, z]
+  const strips = [], posts = [], at = (v) => [v, v], low = (i) => reach(i).map((r) => -r);
+  const ew = j[0] || j[2], ns = j[1] || j[3];
+  if (ew && ns) {                                      // a corner: a post, half a wall to each side
+    posts.push([0, 0]);
+    for (let i = 0; i < 4; i++) if (j[i]) strips.push(i < 2 ? [i % 2, at(i === 1 ? behind : 0), reach(i)] : [i % 2, low(i), at(0)]);
+  } else if (ew || ns) {
+    const ax = ns ? 1 : 0, lo = j[ax + 2], hi = j[ax];   // joined on the low / high side
+    if (lo && hi) strips.push([ax, low(ax + 2), reach(ax)]);
+    else if (hi) { strips.push([ax, at(-end + (ax ? behind : 0)), reach(ax)]); posts.push(ax ? [0, -end] : [-end, 0]); }
+    else { strips.push([ax, low(ax + 2), at(end)]); posts.push(ax ? [0, end] : [end, 0]); }
+  } else {                                             // a lone square: a short wall between two posts
+    strips.push([0, at(-end), at(end)]);
+    posts.push([-end, 0], [end, 0]);
+  }
+  for (const [ax, [lo, loTop], [hi, hiTop]] of strips) {
+    const pivot = new THREE.Group();
+    if (ax === 0) pivot.quaternion.copy(Facing);       // across the screen: leans back like every picture
+    else pivot.rotation.y = Math.PI / 2;               // north-south: upright (local +x points north: three's -z)
+    pivot.add(stripMesh(lo, hi, loTop, hiTop, ax === 0 ? b.x : b.z + h));   // squares' edges: x at multiples of 3, z at 1.5 + 3k
+    holder.add(pivot);
+  }
+  for (const [x, z] of posts) {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 0, -z + 0.03);               // a hair before the wall
+    pivot.quaternion.copy(Facing);
+    pivot.add(postMesh());
+    holder.add(pivot);
+  }
+}
+
 export function joinWall(o, b, g) {
   if (!o || b.dead) return;
   const [cx, cz] = Grid.cellOf(b.x, b.z);
   if (g.at(cx, cz) !== b) return;
+  if (BoardWalls && b.def.kind === 'Wall') { shapeBoard(o, b, g, cx, cz); return; }
   const v = o.userData.visual;
   const across = find(v, 'Across'), along = find(v, 'Along');
   if (across && along) {
@@ -478,7 +623,8 @@ export function joinWall(o, b, g) {
     const ns = alongZ && !alongX;
     across.visible = !ns;
     along.visible = ns;
-    if (ns) {
+    if (ns && BoardWalls) placeFold(along, [0, -0.5 * Cell], [0, 0.5 * Cell], GateWidth);   // straight in the wall
+    else if (ns) {
       const k = firstPoint(g, b, cx, cz);
       placeFold(along, [crease(k), -0.5 * Cell], [crease(k + 1), 0.5 * Cell], GateWidth);
     }
